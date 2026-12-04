@@ -29,6 +29,7 @@ option(LOTUSKEY_TSF_ONLY "Build only TSF COM DLL (e.g. Win32 cross-build in CI)"
 # Compiler configuration (MinGW-w64 GCC / Clang / MSVC)
 # ---------------------------------------------------------------------------
 if(MSVC)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     add_compile_options(
         "$<$<COMPILE_LANGUAGE:C>:/utf-8;/W3>"
         "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/EHsc>"
@@ -248,7 +249,9 @@ target_link_libraries(LotusKey
         ${LOTUSKEY_WIN_UI_LIBS}
 )
 
-if(MINGW)
+if(MSVC)
+    target_link_options(LotusKey PRIVATE /MANIFEST:NO)
+elseif(MINGW)
     target_link_options(LotusKey PRIVATE
         -static -static-libgcc -static-libstdc++
         "$<$<CONFIG:Release>:-s>"

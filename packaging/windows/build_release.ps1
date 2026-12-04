@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build a clean, stripped LotusKey Windows Release distribution folder.
+    Build a clean, stripped LotusKey Windows Release distribution folder (and optional portable ZIP).
 .DESCRIPTION
     Compiles platform/windows in an isolated temporary build directory and
     installs only production runtime binaries (LotusKey.exe + lotuskey_tsf64.dll)
@@ -9,6 +9,7 @@
 [CmdletBinding()]
 param(
     [switch]$RunTests,
+    [switch]$Zip,
     [string]$OutDir = ""
 )
 
@@ -19,6 +20,9 @@ $SrcDir = Join-Path $RepoRoot "platform\windows"
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
     $OutDir = Join-Path $RepoRoot "dist\windows"
 }
+
+$VersionFile = Join-Path $RepoRoot "packaging\VERSION"
+$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.4.0" }
 
 $BuildTemp = Join-Path $RepoRoot "build\_tmp_win_release"
 $Generator = if (Get-Command ninja -ErrorAction SilentlyContinue) { "Ninja" } else { "MinGW Makefiles" }
@@ -56,3 +60,18 @@ finally {
 
 Write-Host "Clean Windows Release files written to: $OutDir"
 Get-ChildItem -Path $OutDir | Select-Object Name, Length, FullName | Format-Table -AutoSize
+
+if ($Zip) {
+    $DistRoot = Join-Path $RepoRoot "dist"
+    New-Item -ItemType Directory -Force -Path $DistRoot | Out-Null
+    $ZipPath = Join-Path $DistRoot "LotusKey-$Version-win64-portable.zip"
+    if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+
+    $LicensePath = Join-Path $RepoRoot "LICENSE"
+    $FilesToZip = @(Get-ChildItem -Path $OutDir -File | Select-Object -ExpandProperty FullName)
+    if (Test-Path $LicensePath) { $FilesToZip += $LicensePath }
+
+    Compress-Archive -Path $FilesToZip -DestinationPath $ZipPath -CompressionLevel Optimal
+    Write-Host "Portable ZIP created: $ZipPath"
+    Get-Item $ZipPath | Select-Object Name, Length, FullName | Format-Table -AutoSize
+}
