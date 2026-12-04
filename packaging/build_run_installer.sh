@@ -4,7 +4,7 @@
 #
 # Supported flags of the generated .run file:
 #   ./LotusKey-<VERSION>-linux-x86_64.run              install/update and open Settings (or silent if headless)
-#   ./LotusKey-<VERSION>-linux-x86_64.run --install    install/update for the current user
+#   ./LotusKey-<VERSION>-linux-x86_64.run --install    install/update for the current use
 #   ./LotusKey-<VERSION>-linux-x86_64.run --silent     non-interactive install without launching GUI
 #   ./LotusKey-<VERSION>-linux-x86_64.run --wizard     extract & launch interactive GTK Setup Wizard
 #   ./LotusKey-<VERSION>-linux-x86_64.run --uninstall  stop daemons and remove per-user installation
@@ -92,7 +92,6 @@ do_uninstall() {
     rm -f "$HOME/.local/share/ibus/component/lotuskey.xml" \
           "$HOME/.cache/ibus/bus/registry" \
           "$HOME/.local/share/applications/lotuskey-setup.desktop" \
-          "$HOME/.local/share/applications/ibus-lotus-setup.desktop" \
           "$HOME/.local/bin/lotuskey" "$HOME/.local/bin/lotuskey-setup" \
           "$HOME/.local/bin/lotuskey-menu" "$HOME/.local/bin/lotuskey-uinput" \
           "$HOME/.local/bin/lotuskey-autostart" "$HOME/.local/bin/lotuskey-wizard" \

@@ -1,6 +1,6 @@
 # Maintainer: Victor Pham <https://github.com/victorpham1995/lotuskey>
 pkgname=ibus-lotuskey
-pkgver=2.3.0
+pkgver=2.4.0
 pkgrel=1
 pkgdesc="Vietnamese Input Method Engine for Linux (IBus / Fcitx5 / UInput)"
 arch=('x86_64' 'aarch64')

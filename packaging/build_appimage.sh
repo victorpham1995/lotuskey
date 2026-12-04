@@ -5,7 +5,7 @@
 #
 # Usage of the resulting AppImage:
 #   ./LotusKey-<VERSION>-<ARCH>.AppImage              install/update (if needed) and open Settings
-#   ./LotusKey-<VERSION>-<ARCH>.AppImage --install    install/update for the current user
+#   ./LotusKey-<VERSION>-<ARCH>.AppImage --install    install/update for the current use
 #   ./LotusKey-<VERSION>-<ARCH>.AppImage --uninstall  remove the per-user installation
 #   ./LotusKey-<VERSION>-<ARCH>.AppImage --menu | --wizard | --setup
 set -e
@@ -35,14 +35,11 @@ for arch_so in "$ROOT_DIR/lib/"libLotusKeyCAPI-*.so; do
     [ -f "$arch_so" ] && cp "$arch_so" "$APP_ROOT/lib/"
 done
 ln -sf libLotusKeyCAPI.so "$APP_ROOT/lib/libLotusKeyCAPI.so.0"
-for f in ibus-engine-lotuskey lotuskey-uinput lotuskey-setup lotuskey-menu lotuskey-wizard lotuskey-installer lotuskey-autostart; do
+for f in ibus-engine-lotuskey lotuskey-uinput lotuskey-setup lotuskey-menu lotuskey-wizard lotuskey-autostart; do
     cp "$ROOT_DIR/bin/$f" "$APP_ROOT/bin/"
     chmod 755 "$APP_ROOT/bin/$f"
 done
-ln -sf ibus-engine-lotuskey "$APP_ROOT/bin/ibus-engine-lotus"
 ln -sf lotuskey-setup "$APP_ROOT/bin/lotuskey"
-ln -sf lotuskey-setup "$APP_ROOT/bin/ibus-lotus-setup"
-ln -sf lotuskey-menu "$APP_ROOT/bin/ibus-lotus-menu"
 echo "$VERSION" > "$APP_ROOT/VERSION"
 mkdir -p "$APP_ROOT/packaging" && cp "$SCRIPT_DIR/VERSION" "$APP_ROOT/packaging/"
 
@@ -102,7 +99,6 @@ do_uninstall() {
     rm -f "$HOME/.local/share/ibus/component/lotuskey.xml" \
           "$HOME/.cache/ibus/bus/registry" \
           "$HOME/.local/share/applications/lotuskey-setup.desktop" \
-          "$HOME/.local/share/applications/ibus-lotus-setup.desktop" \
           "$HOME/.local/bin/lotuskey" "$HOME/.local/bin/lotuskey-setup" \
           "$HOME/.local/bin/lotuskey-menu" "$HOME/.local/bin/lotuskey-uinput" \
           "$HOME/.local/bin/lotuskey-autostart" "$HOME/.local/bin/lotuskey-wizard" \

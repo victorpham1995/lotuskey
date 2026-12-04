@@ -29,11 +29,11 @@ Priority: optional
 Architecture: ${ARCH}
 Depends: ibus, libibus-1.0-5, libc6 (>= 2.35), libglib2.0-0 | libglib2.0-0t64, python3, python3-gi, gir1.2-gtk-3.0, gir1.2-gdkpixbuf-2.0, librsvg2-common
 Recommends: gir1.2-ibus-1.0, libnotify-bin
-Suggests: fcitx5, wtype, xdotool, gnome-shell-extension-appindicator
+Suggests: fcitx5, wtype, xdotool, gnome-shell-extension-appindicato
 Maintainer: Victor Pham <https://github.com/victorpham1995/lotuskey>
 Homepage: https://github.com/victorpham1995/lotuskey
 Description: LotusKey Vietnamese Input Method for Linux
- Supports IBus Native C Engine, Fcitx5, Fcitx4, and UInput Kernel Daemon
+ Supports IBus Native C Engine, Fcitx5, and UInput Kernel Daemon
  with bilingual (Vietnamese/English) user interface.
 EOF
 

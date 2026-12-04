@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux Build & Test (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libglib2.0-dev libibus-1.0-dev python3
+
+      - name: Build native C-ABI library and Linux binaries
+        run: |
+          BUILD_CAPI_FROM_SOURCE=1 packaging/build_binaries.sh
+          test -f lib/libLotusKeyCAPI.so
+          test -x bin/ibus-engine-lotuskey
+          test -x bin/lotuskey-uinput
+
+      - name: Build and run C test suites
+        run: |
+          mkdir -p build_tests
+          gcc -std=c99 -O2 -Wall -Wextra -Iinclude \
+            tests/test_capi_parity.c -ldl -o build_tests/test_capi_parity
+          ./build_tests/test_capi_parity lib/libLotusKeyCAPI.so
+
+          gcc -std=c99 -O2 -Wall -Wextra -DLOTUSKEY_STATIC -Iinclude -Icore \
+            tests/test_engine_rules.c core/lotus_engine_rules.c src/capi/lotuskey_capi.c \
+            -o build_tests/test_engine_rules
+          ./build_tests/test_engine_rules
+
+          gcc -std=c99 -O2 -Wall -Wextra -Icore \
+            core/lotus_theme.c tests/test_theme_wcag.c -lm \
+            -o build_tests/test_theme_wcag
+          ./build_tests/test_theme_wcag
+
+      - name: Python syntax & i18n VI/EN key parity check
+        run: |
+          python3 -m py_compile config/*.py ui/*.py bin/lotuskey-autostart
+          python3 - << 'EOF'
+          import sys
+          sys.path.insert(0, ".")
+          from config.i18n import STRINGS
+          vi_keys = set(STRINGS["vi"].keys())
+          en_keys = set(STRINGS["en"].keys())
+          missing_en = sorted(vi_keys - en_keys)
+          missing_vi = sorted(en_keys - vi_keys)
+          assert not missing_en and not missing_vi, (
+              f"i18n key mismatch: missing_en={missing_en}, missing_vi={missing_vi}"
+          )
+          print(f"[OK] i18n VI/EN parity verified ({len(vi_keys)} keys)")
+          EOF
+
+  windows:
+    name: Windows Build & Test (MSVC x64 + Win32 TSF)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure and build Windows x64 (MSVC)
+        shell: pwsh
+        run: |
+          cmake -S platform/windows -B build-x64 -A x64 -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-x64 --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Windows CTest suite (5/5)
+        shell: pwsh
+        run: |
+          ctest --test-dir build-x64 -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify LotusKey.exe CLI (--version and --check)
+        shell: pwsh
+        run: |
+          $verOut = (cmd /c ".\build-x64\Release\LotusKey.exe --version") | Out-String
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host $verOut.Trim()
+          if ($verOut -notmatch "Lotus") { throw "Unexpected --version output: $verOut" }
+
+          $chkOut = (cmd /c ".\build-x64\Release\LotusKey.exe --check") | Out-String
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host $chkOut.Trim()
+
+      - name: Configure and build Win32 TSF COM DLL (MSVC)
+        shell: pwsh
+        run: |
+          cmake -S platform/windows -B build-win32 -A Win32 -DLOTUSKEY_TSF_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-win32 --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify TSF COM DLL exports (x64 & Win32)
+        shell: pwsh
+        run: |
+          $required = @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")
+          foreach ($dll in @("build-x64\Release\lotuskey_tsf64.dll", "build-win32\Release\lotuskey_tsf32.dll")) {
+            if (-not (Test-Path $dll)) { throw "Missing TSF DLL: $dll" }
+            $exports = dumpbin /exports $dll | Out-String
+            Write-Host "=== Exports: $dll ==="
+            Write-Host $exports
+            foreach ($sym in $required) {
+              if ($exports -notmatch $sym) { throw "Missing export '$sym' in $dll" }
+            }
+          }
+
+      - name: Compile and run shared C test suites on Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build_c_tests | Out-Null
+
+          cl /nologo /O2 /W0 /utf-8 /LD /DLOTUSKEY_BUILDING_DLL /Iinclude `
+            src\capi\lotuskey_capi.c `
+            /Fe:build_c_tests\LotusKeyCAPI.dll /Fo:build_c_tests\lotuskey_capi_dll.obj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cl /nologo /O2 /std:c11 /W3 /utf-8 /DLOTUSKEY_STATIC /Iinclude `
+            tests\test_capi_parity.c `
+            /Fe:build_c_tests\test_capi_parity.exe /Fo:build_c_tests\test_capi_parity.obj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cl /nologo /O2 /std:c11 /W3 /utf-8 /DLOTUSKEY_STATIC /Iinclude /Icore `
+            tests\test_engine_rules.c core\lotus_engine_rules.c src\capi\lotuskey_capi.c `
+            /Fe:build_c_tests\test_engine_rules.exe /Fo:build_c_tests\
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cl /nologo /O2 /std:c11 /W3 /utf-8 /Iinclude /Icore `
+            core\lotus_theme.c tests\test_theme_wcag.c advapi32.lib `
+            /Fe:build_c_tests\test_theme_wcag.exe /Fo:build_c_tests\
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\build_c_tests\test_capi_parity.exe .\build_c_tests\LotusKeyCAPI.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\build_c_tests\test_engine_rules.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          .\build_c_tests\test_theme_wcag.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

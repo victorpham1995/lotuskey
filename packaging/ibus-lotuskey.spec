@@ -3,7 +3,7 @@
 %{!?srcroot: %global srcroot %{_sourcedir}/lotuskey}
 
 Name:           ibus-lotuskey
-Version:        2.3.0
+Version:        2.4.0
 Release:        1%{?dist}
 Summary:        Vietnamese Input Method Engine for Linux (IBus / Fcitx5 / UInput)
 
@@ -32,7 +32,7 @@ Requires:       gdk-pixbuf2, librsvg2
 
 %description
 LotusKey is a native Vietnamese input method engine for Linux supporting
-IBus, Fcitx5, Fcitx4, and a kernel-level Evdev/UInput daemon across
+IBus, Fcitx5, and a kernel-level Evdev/UInput daemon across
 GNOME, KDE Plasma, Hyprland, Sway, Cinnamon, and XFCE (Wayland & X11).
 
 %build

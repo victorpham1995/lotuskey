@@ -68,15 +68,15 @@ else
 fi
 
 # shellcheck disable=SC2086
-"$CC_BIN" $COMMON_FLAGS -Iinclude $IBUS_CFLAGS \
-    src/main.c \
+"$CC_BIN" $COMMON_FLAGS -Iinclude -Icore $IBUS_CFLAGS \
+    src/main.c core/lotus_engine_rules.c \
     -Llib $RPATHS \
     $IBUS_LIBS -lLotusKeyCAPI \
     -o bin/ibus-engine-lotuskey
 
 # shellcheck disable=SC2086
-"$CC_BIN" $COMMON_FLAGS -Iinclude \
-    src/uinput_daemon.c \
+"$CC_BIN" $COMMON_FLAGS -Iinclude -Icore \
+    src/uinput_daemon.c core/lotus_engine_rules.c \
     -Llib $RPATHS -lLotusKeyCAPI \
     -o bin/lotuskey-uinput
 
