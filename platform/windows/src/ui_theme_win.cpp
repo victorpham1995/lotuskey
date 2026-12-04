@@ -205,12 +205,13 @@ bool adjust_client_window_size(HWND hwnd, int client_w, int client_h, UINT dpi, 
     bool ok = false;
 
     HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    UINT frame_dpi = (hwnd && IsWindow(hwnd)) ? query_window_dpi(hwnd) : ((dpi >= 96) ? dpi : 96);
     if (u32) {
         using AdjustRectDpiFn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
         auto fn = reinterpret_cast<AdjustRectDpiFn>(
             reinterpret_cast<void*>(GetProcAddress(u32, "AdjustWindowRectExForDpi"))
         );
-        if (fn && fn(&rc, style, FALSE, ex_style, (dpi >= 96) ? dpi : 96)) {
+        if (fn && fn(&rc, style, FALSE, ex_style, frame_dpi)) {
             ok = true;
         }
     }
