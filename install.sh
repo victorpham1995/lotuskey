@@ -27,7 +27,7 @@ echo "[1/6] Checking system environment and C-ABI library..."
 python3 -c "
 import sys
 sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapter
+from config.distro_adapter import DistroAdapte
 
 d = DistroAdapter.detect_distro()
 print(f\" -> Distro: {d['name']} ({d['arch']}) | Family: {str(d['family']).upper()} | Package Manager: {d['pkg_manager']}\")
@@ -51,7 +51,7 @@ fi
 HAVE_PREBUILT="$(python3 -c "
 import sys
 sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapter
+from config.distro_adapter import DistroAdapte
 ok = (
     DistroAdapter.check_binary_arch_compatible('$ROOT_DIR/bin/ibus-engine-lotuskey')
     and DistroAdapter.check_binary_arch_compatible('$ROOT_DIR/bin/lotuskey-uinput')
@@ -69,7 +69,7 @@ else
 IBUS_CFLAGS_ARR=($(python3 -c "
 import sys
 sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapter
+from config.distro_adapter import DistroAdapte
 cflags, _ = DistroAdapter.get_ibus_build_flags('$ROOT_DIR')
 print(' '.join(cflags))
 "))
@@ -77,7 +77,7 @@ print(' '.join(cflags))
 IBUS_LDFLAGS_ARR=($(python3 -c "
 import sys
 sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapter
+from config.distro_adapter import DistroAdapte
 _, ldflags = DistroAdapter.get_ibus_build_flags('$ROOT_DIR')
 print(' '.join(ldflags))
 "))
@@ -85,7 +85,9 @@ print(' '.join(ldflags))
 "$CC_BIN" -O2 -s -fno-ident -Wall -Wextra \
   -Wl,--build-id=none -Wl,-z,relro,-z,now \
   "${IBUS_CFLAGS_ARR[@]}" \
+  -I"$ROOT_DIR/core" \
   "$ROOT_DIR/src/main.c" \
+  "$ROOT_DIR/core/lotus_engine_rules.c" \
   -Wl,-rpath,'$ORIGIN' \
   -Wl,-rpath,'$ORIGIN/../lib' \
   -Wl,-rpath,/usr/lib/lotuskey \
@@ -95,7 +97,9 @@ print(' '.join(ldflags))
 "$CC_BIN" -O2 -s -fno-ident -Wall -Wextra \
   -Wl,--build-id=none -Wl,-z,relro,-z,now \
   -I"$ROOT_DIR/include" \
+  -I"$ROOT_DIR/core" \
   "$ROOT_DIR/src/uinput_daemon.c" \
+  "$ROOT_DIR/core/lotus_engine_rules.c" \
   -L"$ROOT_DIR/lib" \
   -Wl,-rpath,'$ORIGIN' \
   -Wl,-rpath,'$ORIGIN/../lib' \
@@ -109,8 +113,6 @@ if command -v objcopy >/dev/null 2>&1; then
 fi
 fi
 
-ln -sf ibus-engine-lotuskey "$ROOT_DIR/bin/ibus-engine-lotus"
-
 # 3. Permissions & CLI Symlinks
 echo "[3/6] Setting permissions and CLI links..."
 chmod 755 "$ROOT_DIR/bin/ibus-engine-lotuskey"
@@ -118,7 +120,6 @@ chmod 755 "$ROOT_DIR/bin/lotuskey-uinput"
 chmod 755 "$ROOT_DIR/bin/lotuskey-menu"
 chmod 755 "$ROOT_DIR/bin/lotuskey-setup"
 chmod 755 "$ROOT_DIR/bin/lotuskey-autostart"
-chmod 755 "$ROOT_DIR/bin/lotuskey-installer"
 chmod 755 "$ROOT_DIR/bin/lotuskey-wizard"
 chmod 755 "$ROOT_DIR/ui/quick_menu.py"
 chmod 755 "$ROOT_DIR/ui/setup_panel.py"
@@ -136,11 +137,10 @@ ln -sf "$ROOT_DIR/bin/lotuskey-setup" ~/.local/bin/lotuskey
 echo "[4/6] Registering IBus component and desktop entry..."
 COMP_DIR="$HOME/.local/share/ibus/component"
 mkdir -p "$COMP_DIR"
-rm -f "$COMP_DIR/lotus.xml"
 for sys_xml in /usr/share/ibus/component/*.xml; do
     [ -e "$sys_xml" ] || continue
     base_xml="$(basename "$sys_xml")"
-    if [ "$base_xml" != "lotuskey.xml" ] && [ "$base_xml" != "lotus.xml" ]; then
+    if [ "$base_xml" != "lotuskey.xml" ]; then
         ln -sf "$sys_xml" "$COMP_DIR/$base_xml"
     fi
 done
@@ -148,7 +148,7 @@ done
 ICON_PATH="$(python3 -c "
 import sys, os
 sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapter
+from config.distro_adapter import DistroAdapte
 from config.im_framework import generate_ibus_component_xml
 xml_str = generate_ibus_component_xml(
     '$ROOT_DIR/bin/ibus-engine-lotuskey',
@@ -174,8 +174,6 @@ Type=Application
 Categories=Settings;Utility;
 Keywords=lotus;lotuskey;vietnamese;telex;vni;ibus;fcitx5;wayland;
 EOF
-
-ln -sf lotuskey-setup.desktop ~/.local/share/applications/ibus-lotus-setup.desktop
 
 # 5. Initialize config files, Macros & Multi-Framework Sync
 echo "[5/6] Initializing configuration and framework synchronization..."

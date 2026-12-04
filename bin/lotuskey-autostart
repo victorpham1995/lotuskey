@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LotusKey - Multi-Environment Login Autostart Orchestrator
+LotusKey - Multi-Environment Login Autostart Orchestrato
 Adapts automatically across GNOME, KDE Plasma, XFCE, Cinnamon, MATE, Hyprland, Sway, i3wm.
-Coordinates IBus, Fcitx5, Fcitx4, and UInput backends at session startup.
+Coordinates IBus, Fcitx5, and UInput backends at session startup.
 """
 
 import os
-import shutil
-import subprocess
+import signal
 import sys
 import time
 
@@ -29,13 +28,15 @@ else:
 sys.path.insert(0, BASE_DIR)
 
 from config.config_manager import load_config, load_macros
-from config.distro_adapter import DistroAdapter
+from config.distro_adapter import DistroAdapte
 from config.im_framework import (
     apply_framework_config,
+    check_and_heal_lotuskey,
+    check_ibus_health,
     detect_desktop_environment,
     detect_installed_frameworks,
+    ensure_ibus_daemon_running,
     resolve_effective_framework,
-    sync_ibus_wayland_socket,
 )
 
 
@@ -48,19 +49,86 @@ def wait_for_graphical_session(timeout_sec: float = 5.0) -> bool:
     return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
 
 
+def run_watchdog() -> int:
+    os.environ["LOTUSKEY_WATCHDOG_ACTIVE"] = "1"
+    stop_requested = False
+
+    def _on_stop(_signum, _frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    signal.signal(signal.SIGTERM, _on_stop)
+    signal.signal(signal.SIGINT, _on_stop)
+
+    last_failed_detail = ""
+    while not stop_requested:
+        if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+            try:
+                cfg = load_config()
+                macros = load_macros()
+                res = check_and_heal_lotuskey(cfg, macros, allow_fallback=True)
+                status = res.get("status", "")
+                if res.get("healed") or res.get("fallback"):
+                    print(
+                        f"[LotusKey Watchdog] status={status} backend={res.get('backend')} detail={res.get('detail')}",
+                        flush=True,
+                    )
+                    last_failed_detail = ""
+                elif status == "failed":
+                    detail = res.get("detail", "")
+                    if detail != last_failed_detail:
+                        print(
+                            f"[LotusKey Watchdog] status=failed backend={res.get('backend')} detail={detail}",
+                            flush=True,
+                        )
+                        last_failed_detail = detail
+                else:
+                    last_failed_detail = ""
+            except Exception as exc:
+                print(f"[LotusKey Watchdog] error={exc}", flush=True)
+        for _ in range(50):
+            if stop_requested:
+                break
+            time.sleep(0.1)
+    return 0
+
+
 def main() -> int:
     check_only = "--check" in sys.argv or "--status" in sys.argv
+    heal_only = "--heal" in sys.argv
+    watchdog_mode = "--watchdog" in sys.argv
+
+    if watchdog_mode:
+        return run_watchdog()
+
     cfg = load_config()
     macros = load_macros()
     eff = resolve_effective_framework(cfg.get("im_framework", "auto"))
     env = detect_desktop_environment()
 
     if check_only:
+        if eff == "ibus":
+            target_engine = "lotuskey-vni" if cfg.get("input_method") == 1 else "lotuskey"
+            health = check_ibus_health(target_engine)
+            health_str = f"Health={'OK' if health['healthy'] else 'UNHEALTHY'} ({health['reason']})"
+        else:
+            fws = detect_installed_frameworks()
+            running = bool(fws.get(eff, {}).get("running"))
+            health_str = f"Health={'OK' if running else 'UNHEALTHY (daemon not running)'}"
         print(
             f"LotusKey Autostart Ready | Desktop={env['desktop']} ({env['session_type']}) "
-            f"| Backend={eff.upper()} | IconStyle={cfg.get('icon_style', 'flag')}/{cfg.get('flag_variant', 'us')}"
+            f"| Backend={eff.upper()} | {health_str} | IconStyle={cfg.get('icon_style', 'flag')}/{cfg.get('flag_variant', 'us')}"
         )
         return 0
+
+    if heal_only:
+        wait_for_graphical_session(timeout_sec=3.0)
+        res = check_and_heal_lotuskey(cfg, macros, allow_fallback=True)
+        print(
+            f"[LotusKey Heal] status={res['status']} backend={str(res['backend']).upper()} "
+            f"healed={res['healed']} fallback={res['fallback']} detail={res['detail']}"
+        )
+        return 0 if res["status"] in ("healthy", "healed", "fallback") else 1
 
     if not cfg.get("autostart", True) and "--force" not in sys.argv:
         return 0
@@ -71,15 +139,7 @@ def main() -> int:
 
     fws = detect_installed_frameworks()
     if eff == "ibus" and not fws["ibus"]["running"]:
-        ibus_daemon = shutil.which("ibus-daemon")
-        if ibus_daemon:
-            subprocess.Popen(
-                [ibus_daemon, "-d", "-r", "-x"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            time.sleep(0.8)
-            sync_ibus_wayland_socket()
+        ensure_ibus_daemon_running(force_restart=False)
 
     apply_framework_config(cfg, macros, switch_daemon=True)
     return 0

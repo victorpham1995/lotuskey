@@ -19,7 +19,7 @@
       và các Window Manager độc lập.
     </p>
     <ul>
-      <li>Multi-backend architecture: Native IBus C engine, Fcitx5 synchronization, Fcitx4 support, and Universal Evdev/UInput kernel daemon.</li>
+      <li>Multi-backend architecture: Native IBus C engine, Fcitx5 synchronization, and Universal Evdev/UInput kernel daemon.</li>
       <li>Supports Telex, VNI, and combined Telex + VNI typing methods.</li>
       <li>Output charsets: Unicode (NFC), Unicode Combining (NFD), TCVN3 (ABC), and VNI Windows.</li>
       <li>Smart bilingual spell-check, macro expansion with automatic case matching, quick consonant rules, and clipboard charset converter.</li>
@@ -60,6 +60,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.4.0" date="2026-12-04">
+      <description>
+        <p>Added native Windows port (LotusKey.exe + Hybrid TSF COM IME bridge + Inno Setup installer), Anti-Slop neutral design system, Monogram L·K logo, and Vietnam Flag tray icons across Windows and Linux.</p>
+      </description>
+    </release>
     <release version="2.3.0" date="2026-11-17">
       <description>
         <p>Full aarch64 (ARM64) architecture support with portable C-ABI source compilation engine, 2-tier submenu &amp; dropdown UX, and comprehensive cross-distro packaging.</p>

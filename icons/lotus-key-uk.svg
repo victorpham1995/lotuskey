@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <clipPath id="lk-uk-keycap-clip">
+      <rect x="2" y="2" width="20" height="20" rx="5.5"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#lk-uk-keycap-clip)">
+    <rect x="2" y="2" width="20" height="20" fill="#012169"/>
+    <path d="M2 2L22 22M22 2L2 22" stroke="#FFFFFF" stroke-width="3.8"/>
+    <path d="M2 2L22 22M22 2L2 22" stroke="#C8102E" stroke-width="1.7"/>
+    <path d="M12 2V22M2 12H22" stroke="#FFFFFF" stroke-width="5.6"/>
+    <path d="M12 2V22M2 12H22" stroke="#C8102E" stroke-width="3.0"/>
+  </g>
+  <rect x="2.5" y="2.5" width="19" height="19" rx="5" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="0.9"/>
+</svg>

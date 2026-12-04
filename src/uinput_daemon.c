@@ -28,6 +28,7 @@
 
 #include "lotuskey.h"
 #include "lotus_charset.h"
+#include "lotus_engine_rules.h"
 
 #define MAX_KBD_DEVICES 16
 #define VIRTUAL_DEV_NAME "LotusKey Virtual Keyboard"
@@ -38,7 +39,7 @@ static volatile sig_atomic_t g_reload_requested = 1;
 typedef struct {
     lotuskey_session_t session;
     bool enabled;
-    int input_method; /* 0: Telex, 1: VNI, 2: Telex+VNI */
+    int input_method; /* LOTUS_IM_TELEX, LOTUS_IM_VNI, LOTUS_IM_TELEX_VNI */
     bool sen_flex;
     bool smart_bilingual;
     bool modern_orthography;
@@ -47,7 +48,7 @@ typedef struct {
     bool bracket_transform;
     bool macro_enabled;
     bool auto_capitalize_macro;
-    int restore_key_mode; /* 0: esc, 1: shift_backspace, 2: none */
+    int restore_key_mode; /* LOTUS_RESTORE_KEY_* */
     int charset;
     bool shift_down;
     bool ctrl_down;
@@ -55,7 +56,11 @@ typedef struct {
     bool super_down;
     bool capslock_on;
     bool other_key_in_chord;
+    bool replayed_after_backspace;
+    char last_bracket_key;
     char prev_composed[512];
+    char raw_typed[512];
+    size_t raw_typed_len;
 } UInputEngineState;
 
 static LotusMacroTable g_macros = { .count = 0 };
@@ -88,7 +93,7 @@ static void load_daemon_config(UInputEngineState *st) {
 
     char macro_path[PATH_MAX];
     snprintf(macro_path, sizeof(macro_path), "%s/macros.conf", dir);
-    lotus_macro_table_load(&g_macros, macro_path);
+    lotus_rules_macro_load(&g_macros, macro_path);
 
     char env_path[PATH_MAX];
     snprintf(env_path, sizeof(env_path), "%s/config.env", dir);
@@ -100,9 +105,7 @@ static void load_daemon_config(UInputEngineState *st) {
         if (strncmp(line, "ENABLED=", 8) == 0) {
             st->enabled = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
         } else if (strncmp(line, "INPUT_METHOD=", 13) == 0) {
-            if (strstr(line, "telex_vni")) st->input_method = 2;
-            else if (strstr(line, "vni")) st->input_method = 1;
-            else st->input_method = 0;
+            st->input_method = lotus_parse_input_method_mode(line + 13);
         } else if (strncmp(line, "GRAMMAR_PROFILE=", 16) == 0) {
             st->sen_flex = (strstr(line, "classic") == NULL);
         } else if (strncmp(line, "SMART_BILINGUAL=", 16) == 0) {
@@ -120,9 +123,7 @@ static void load_daemon_config(UInputEngineState *st) {
         } else if (strncmp(line, "AUTO_CAPITALIZE_MACRO=", 22) == 0) {
             st->auto_capitalize_macro = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
         } else if (strncmp(line, "RESTORE_KEY=", 12) == 0) {
-            if (strstr(line, "shift_backspace")) st->restore_key_mode = 1;
-            else if (strstr(line, "none") || strstr(line, "None")) st->restore_key_mode = 2;
-            else st->restore_key_mode = 0;
+            st->restore_key_mode = lotus_parse_restore_key_mode(line + 12);
         } else if (strncmp(line, "CHARSET=", 8) == 0) {
             const char *p = line + 8;
             while (*p == '"' || *p == '\'' || *p == ' ') p++;
@@ -132,7 +133,7 @@ static void load_daemon_config(UInputEngineState *st) {
     fclose(fp);
 
     if (st->session) {
-        lotuskey_set_input_method(st->session, (st->input_method == 1) ? LOTUSKEY_INPUT_VNI : LOTUSKEY_INPUT_TELEX);
+        lotuskey_set_input_method(st->session, lotus_resolve_effective_input_method(st->input_method));
         lotuskey_set_grammar_profile(st->session, st->sen_flex ? LOTUSKEY_GRAMMAR_SEN_FLEX : LOTUSKEY_GRAMMAR_CLASSIC);
         lotuskey_set_smart_bilingual(st->session, st->smart_bilingual);
         lotuskey_set_modern_orthography(st->session, st->modern_orthography);
@@ -302,13 +303,32 @@ static int discover_keyboards(struct pollfd *pfds, int max_devs) {
     return count;
 }
 
-static size_t utf8_cp_len(const char *s) {
-    if (!s) return 0;
-    size_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if ((*p & 0xC0) != 0x80) n++;
+static void reset_uinput_word_state(UInputEngineState *st) {
+    if (st->session) {
+        lotuskey_reset_session(st->session);
     }
-    return n;
+    st->prev_composed[0] = '\0';
+    st->raw_typed[0] = '\0';
+    st->raw_typed_len = 0;
+    st->last_bracket_key = 0;
+    st->replayed_after_backspace = false;
+}
+
+static void sync_uinput_screen_diff(int ufd, UInputEngineState *st, const char *prev_buf, char typed_ascii, const char *curr) {
+    char naive[520];
+    snprintf(naive, sizeof(naive), "%s%c", prev_buf, typed_ascii);
+    if (strcmp(curr, naive) != 0) {
+        char prev_conv[1024];
+        char curr_conv[1024];
+        lotus_convert_charset(prev_buf, st->charset, prev_conv, sizeof(prev_conv));
+        lotus_convert_charset(curr, st->charset, curr_conv, sizeof(curr_conv));
+
+        size_t common_bytes = lotus_utf8_common_prefix_bytes(prev_conv, curr_conv);
+        size_t del_n = lotus_utf8_codepoint_count(prev_conv + common_bytes) + 1; /* +1 for raw key just typed */
+        emit_backspaces(ufd, del_n);
+        inject_utf8_text(curr_conv + common_bytes);
+    }
+    snprintf(st->prev_composed, sizeof(st->prev_composed), "%s", curr);
 }
 
 int main(int argc, char **argv) {
@@ -398,8 +418,7 @@ int main(int argc, char **argv) {
                 if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
                     if (is_release && st.ctrl_down && st.shift_down && !st.other_key_in_chord) {
                         st.enabled = !st.enabled;
-                        lotuskey_reset_session(st.session);
-                        st.prev_composed[0] = '\0';
+                        reset_uinput_word_state(&st);
                     }
                     st.shift_down = !is_release;
                     if (!st.ctrl_down && !st.shift_down) st.other_key_in_chord = false;
@@ -408,8 +427,7 @@ int main(int argc, char **argv) {
                 if (ev.code == KEY_LEFTCTRL || ev.code == KEY_RIGHTCTRL) {
                     if (is_release && st.ctrl_down && st.shift_down && !st.other_key_in_chord) {
                         st.enabled = !st.enabled;
-                        lotuskey_reset_session(st.session);
-                        st.prev_composed[0] = '\0';
+                        reset_uinput_word_state(&st);
                     }
                     st.ctrl_down = !is_release;
                     if (!st.ctrl_down && !st.shift_down) st.other_key_in_chord = false;
@@ -433,109 +451,141 @@ int main(int argc, char **argv) {
 
                 if (st.alt_down && ev.code == KEY_Z) {
                     st.enabled = !st.enabled;
-                    lotuskey_reset_session(st.session);
-                    st.prev_composed[0] = '\0';
+                    reset_uinput_word_state(&st);
                     continue;
                 }
 
                 if (!st.enabled || st.ctrl_down || st.alt_down || st.super_down) {
-                    lotuskey_reset_session(st.session);
-                    st.prev_composed[0] = '\0';
+                    reset_uinput_word_state(&st);
                     continue;
                 }
 
-                bool trigger_restore =
-                    (st.restore_key_mode == 0 && ev.code == KEY_ESC) ||
-                    (st.restore_key_mode == 1 && ev.code == KEY_BACKSPACE && st.shift_down);
-
-                if (trigger_restore && lotuskey_is_composing(st.session)) {
-                    const char *raw = lotuskey_get_raw_text(st.session);
-                    if (raw && raw[0] != '\0') {
+                if (lotus_should_restore_word(
+                        st.restore_key_mode,
+                        lotuskey_is_composing(st.session),
+                        ev.code == KEY_ESC,
+                        ev.code == KEY_BACKSPACE,
+                        st.shift_down)) {
+                    char raw_buf[512];
+                    if (lotus_resolve_restore_raw_word(st.session, st.raw_typed, raw_buf, sizeof(raw_buf))) {
                         char prev_conv[1024];
                         lotus_convert_charset(st.prev_composed, st.charset, prev_conv, sizeof(prev_conv));
-                        if (strcmp(prev_conv, raw) != 0) {
-                            size_t del_n = utf8_cp_len(prev_conv);
+                        if (strcmp(prev_conv, raw_buf) != 0) {
+                            size_t del_n = lotus_utf8_codepoint_count(prev_conv);
                             emit_backspaces(ufd, del_n);
-                            inject_utf8_text(raw);
+                            inject_utf8_text(raw_buf);
                         }
                     }
-                    lotuskey_reset_session(st.session);
-                    st.prev_composed[0] = '\0';
+                    reset_uinput_word_state(&st);
                     continue;
                 }
 
                 if (ev.code == KEY_BACKSPACE) {
+                    st.last_bracket_key = 0;
+                    lotus_raw_buffer_pop(st.raw_typed, &st.raw_typed_len);
                     if (lotuskey_is_composing(st.session)) {
-                        lotuskey_feed_backspace(st.session);
-                        const char *comp = lotuskey_get_composing_text(st.session);
-                        snprintf(st.prev_composed, sizeof(st.prev_composed), "%s", comp ? comp : "");
+                        if (lotus_backspace_composing_session(
+                                st.session,
+                                lotus_is_vni_input_method(st.input_method),
+                                &st.replayed_after_backspace)) {
+                            const char *comp = lotuskey_get_composing_text(st.session);
+                            snprintf(st.prev_composed, sizeof(st.prev_composed), "%s", comp ? comp : "");
+                        } else {
+                            reset_uinput_word_state(&st);
+                        }
                     } else {
-                        st.prev_composed[0] = '\0';
+                        reset_uinput_word_state(&st);
                     }
                     continue;
                 }
 
                 char ch = evdev_code_to_ascii(ev.code, st.shift_down, st.capslock_on);
                 if (ch == 0) {
-                    lotuskey_reset_session(st.session);
-                    st.prev_composed[0] = '\0';
-                    continue;
-                }
-
-                bool is_alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-                bool is_digit = (ch >= '0' && ch <= '9');
-                if (!is_alpha && !(st.input_method >= 1 && is_digit && lotuskey_is_composing(st.session))) {
-                    if (ch == ' ' && st.macro_enabled && lotuskey_is_composing(st.session)) {
-                        const char *comp = lotuskey_get_composing_text(st.session);
-                        char expanded[512];
-                        int auto_cap = st.auto_capitalize_macro ? 1 : 0;
-                        if (comp && lotus_macro_lookup_ex(&g_macros, comp, auto_cap, expanded, sizeof(expanded))) {
-                            char prev_conv[1024];
-                            char exp_conv[1024];
-                            lotus_convert_charset(comp, st.charset, prev_conv, sizeof(prev_conv));
-                            lotus_convert_charset(expanded, st.charset, exp_conv, sizeof(exp_conv));
-                            size_t del_n = utf8_cp_len(prev_conv) + 1; /* +1 for space */
-                            emit_backspaces(ufd, del_n);
-                            char final_str[1032];
-                            snprintf(final_str, sizeof(final_str), "%s ", exp_conv);
-                            inject_utf8_text(final_str);
-                        }
-                    }
-                    lotuskey_reset_session(st.session);
-                    st.prev_composed[0] = '\0';
+                    reset_uinput_word_state(&st);
                     continue;
                 }
 
                 char prev_buf[512];
                 snprintf(prev_buf, sizeof(prev_buf), "%s", st.prev_composed);
 
-                lotuskey_feed_char(st.session, (uint32_t)(unsigned char)ch);
-                const char *curr = lotuskey_get_composing_text(st.session);
-                if (!curr) curr = "";
-
-                /* Only replace changed suffix if Vietnamese diacritics were formed (curr != prev_buf + ch) */
-                char naive[520];
-                snprintf(naive, sizeof(naive), "%s%c", prev_buf, ch);
-                if (strcmp(curr, naive) != 0) {
+                LotusBracketAction br_act = lotus_apply_bracket_transform(
+                    st.session,
+                    st.input_method,
+                    st.bracket_transform,
+                    ch,
+                    &st.last_bracket_key,
+                    &st.replayed_after_backspace
+                );
+                if (br_act == LOTUS_BRACKET_REVERT_COMMIT) {
+                    const char *rem = lotuskey_get_composing_text(st.session);
                     char prev_conv[1024];
-                    char curr_conv[1024];
+                    char rem_conv[1024];
                     lotus_convert_charset(prev_buf, st.charset, prev_conv, sizeof(prev_conv));
-                    lotus_convert_charset(curr, st.charset, curr_conv, sizeof(curr_conv));
-
-                    size_t common_bytes = 0;
-                    while (prev_conv[common_bytes] != '\0' && curr_conv[common_bytes] != '\0' &&
-                           prev_conv[common_bytes] == curr_conv[common_bytes]) {
-                        common_bytes++;
-                    }
-                    while (common_bytes > 0 && ((unsigned char)curr_conv[common_bytes] & 0xC0) == 0x80) {
-                        common_bytes--;
-                    }
-
-                    size_t del_n = utf8_cp_len(prev_conv + common_bytes) + 1; /* +1 for raw key just typed */
+                    lotus_convert_charset(rem ? rem : "", st.charset, rem_conv, sizeof(rem_conv));
+                    size_t common_bytes = lotus_utf8_common_prefix_bytes(prev_conv, rem_conv);
+                    size_t del_n = lotus_utf8_codepoint_count(prev_conv + common_bytes) + 1;
+                    char final_str[1032];
+                    snprintf(final_str, sizeof(final_str), "%s%c", rem_conv + common_bytes, ch);
                     emit_backspaces(ufd, del_n);
-                    inject_utf8_text(curr_conv + common_bytes);
+                    inject_utf8_text(final_str);
+                    reset_uinput_word_state(&st);
+                    continue;
                 }
-                snprintf(st.prev_composed, sizeof(st.prev_composed), "%s", curr);
+                if (br_act == LOTUS_BRACKET_TRANSFORMED) {
+                    lotus_raw_buffer_append(st.raw_typed, &st.raw_typed_len, sizeof(st.raw_typed), ch);
+                    const char *curr = lotuskey_get_composing_text(st.session);
+                    sync_uinput_screen_diff(ufd, &st, prev_buf, ch, curr ? curr : "");
+                    continue;
+                }
+
+                if (lotus_apply_initial_w_rule(st.session, st.input_method, st.w2u, ch)) {
+                    lotus_raw_buffer_append(st.raw_typed, &st.raw_typed_len, sizeof(st.raw_typed), ch);
+                    const char *curr = lotuskey_get_composing_text(st.session);
+                    sync_uinput_screen_diff(ufd, &st, prev_buf, ch, curr ? curr : "");
+                    continue;
+                }
+
+                char effective_ch = ch;
+                bool is_word_char = false;
+                lotus_prepare_typing_key(
+                    st.input_method,
+                    lotuskey_get_composing_text(st.session),
+                    lotuskey_is_composing(st.session),
+                    ch,
+                    &effective_ch,
+                    &is_word_char
+                );
+
+                if (!is_word_char) {
+                    if (ch == ' ' && lotuskey_is_composing(st.session)) {
+                        const char *comp = lotuskey_get_composing_text(st.session);
+                        char expanded[512];
+                        if (lotus_rules_macro_expand_word(&g_macros, st.macro_enabled, st.auto_capitalize_macro,
+                                                          comp, st.raw_typed, expanded, sizeof(expanded))) {
+                            char prev_conv[1024];
+                            char exp_conv[1024];
+                            lotus_convert_charset(comp ? comp : prev_buf, st.charset, prev_conv, sizeof(prev_conv));
+                            lotus_convert_charset(expanded, st.charset, exp_conv, sizeof(exp_conv));
+                            size_t del_n = lotus_utf8_codepoint_count(prev_conv) + 1; /* +1 for space */
+                            emit_backspaces(ufd, del_n);
+                            char final_str[1032];
+                            snprintf(final_str, sizeof(final_str), "%s ", exp_conv);
+                            inject_utf8_text(final_str);
+                        }
+                    }
+                    reset_uinput_word_state(&st);
+                    continue;
+                }
+
+                lotus_raw_buffer_append(st.raw_typed, &st.raw_typed_len, sizeof(st.raw_typed), ch);
+
+                if (!lotus_apply_telex_pre_feed_correction(st.session, st.input_method,
+                                                           st.replayed_after_backspace, effective_ch)) {
+                    lotuskey_feed_char(st.session, (uint32_t)(unsigned char)effective_ch);
+                    lotus_apply_telex_post_feed_correction(st.session, st.input_method, effective_ch);
+                }
+                const char *curr = lotuskey_get_composing_text(st.session);
+                sync_uinput_screen_diff(ufd, &st, prev_buf, ch, curr ? curr : "");
             }
         }
     }
