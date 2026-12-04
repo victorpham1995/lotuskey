@@ -1,0 +1,65 @@
+#include <windows.h>
+
+#ifndef CREATEPROCESS_MANIFEST_RESOURCE_ID
+#define CREATEPROCESS_MANIFEST_RESOURCE_ID 1
+#endif
+
+#ifndef RT_MANIFEST
+#define RT_MANIFEST 24
+#endif
+
+#ifndef IDI_APP_ICON
+#define IDI_APP_ICON 101
+#endif
+
+#ifndef LOTUSKEY_VER_MAJOR
+#define LOTUSKEY_VER_MAJOR 2
+#endif
+#ifndef LOTUSKEY_VER_MINOR
+#define LOTUSKEY_VER_MINOR 4
+#endif
+#ifndef LOTUSKEY_VER_PATCH
+#define LOTUSKEY_VER_PATCH 0
+#endif
+#ifndef LOTUSKEY_VER_BUILD
+#define LOTUSKEY_VER_BUILD 0
+#endif
+#ifndef LOTUSKEY_VER_STR
+#define LOTUSKEY_VER_STR "2.4.0.0"
+#endif
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "lotuskey.manifest"
+IDI_APP_ICON ICON "lotuskey.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     LOTUSKEY_VER_MAJOR,LOTUSKEY_VER_MINOR,LOTUSKEY_VER_PATCH,LOTUSKEY_VER_BUILD
+PRODUCTVERSION  LOTUSKEY_VER_MAJOR,LOTUSKEY_VER_MINOR,LOTUSKEY_VER_PATCH,LOTUSKEY_VER_BUILD
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+FILEFLAGS       VS_FF_DEBUG
+#else
+FILEFLAGS       0x0L
+#endif
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Lotus Key"
+            VALUE "FileDescription",  "Lotus Key Vietnamese Input Method"
+            VALUE "FileVersion",      LOTUSKEY_VER_STR
+            VALUE "InternalName",     "LotusKey"
+            VALUE "LegalCopyright",   "Copyright (C) LotusKey Contributors (MIT)"
+            VALUE "OriginalFilename", "LotusKey.exe"
+            VALUE "ProductName",      "Lotus Key"
+            VALUE "ProductVersion",   LOTUSKEY_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
