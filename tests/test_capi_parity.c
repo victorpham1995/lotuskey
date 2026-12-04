@@ -1,13 +1,23 @@
 /*
  * LotusKey C-ABI Parity Test
- * Verifies behavioral parity between source-compiled and prebuilt libLotusKeyCAPI.so
+ * Verifies behavioral parity between two LotusKey C-ABI shared libraries
+ * (e.g., prebuilt vs source-compiled) plus golden Vietnamese engine assertions.
  *
- * Usage: gcc -o test_capi_parity tests/test_capi_parity.c -ldl -Iinclude && ./test_capi_parity
+ * Usage:
+ *   Linux:   gcc -std=c99 -O2 -Wall -Iinclude tests/test_capi_parity.c -ldl -o test_capi_parity && ./test_capi_parity [lib_a] [lib_b]
+ *   Windows: gcc -std=c99 -O2 -Wall -Iinclude tests/test_capi_parity.c -o test_capi_parity.exe && test_capi_parity.exe [lib_a] [lib_b]
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include "lotuskey.h"
 
 #define MAX_TESTS 128
@@ -39,7 +49,11 @@ typedef void (*fn_sync_armed)(lotuskey_session_t, const char*);
 typedef const char* (*fn_get_version)(void);
 
 struct API {
+#ifdef _WIN32
+    HMODULE handle;
+#else
     void *handle;
+#endif
     fn_create           create;
     fn_destroy          destroy;
     fn_reset            reset;
@@ -66,36 +80,72 @@ struct API {
     fn_get_version      get_version;
 };
 
+static void unload_api(struct API *api) {
+    if (!api || !api->handle) return;
+#ifdef _WIN32
+    FreeLibrary(api->handle);
+#else
+    dlclose(api->handle);
+#endif
+    api->handle = NULL;
+}
+
 static int load_api(const char *path, struct API *api) {
+    memset(api, 0, sizeof(*api));
+#ifdef _WIN32
+    api->handle = LoadLibraryA(path);
+    if (!api->handle) {
+        fprintf(stderr, "LoadLibraryA(%s) failed (error %lu)\n", path, (unsigned long)GetLastError());
+        return 1;
+    }
+#define LOAD_SYM(field, sym_name) do { \
+        FARPROC proc = GetProcAddress(api->handle, sym_name); \
+        if (!proc) { \
+            fprintf(stderr, "Missing symbol: %s (error %lu)\n", sym_name, (unsigned long)GetLastError()); \
+            unload_api(api); \
+            return 1; \
+        } \
+        memcpy(&api->field, &proc, sizeof(api->field)); \
+    } while (0)
+#else
     api->handle = dlopen(path, RTLD_NOW);
     if (!api->handle) { fprintf(stderr, "dlopen(%s): %s\n", path, dlerror()); return 1; }
-#define LOAD(name) api->name = (fn_##name)dlsym(api->handle, "lotuskey_" #name); \
-    if (!api->name) { fprintf(stderr, "Missing symbol: lotuskey_%s\n", #name); return 1; }
-    api->create        = (fn_create)dlsym(api->handle, "lotuskey_create_session");
-    api->destroy       = (fn_destroy)dlsym(api->handle, "lotuskey_destroy_session");
-    api->reset         = (fn_reset)dlsym(api->handle, "lotuskey_reset_session");
-    api->set_input     = (fn_set_input)dlsym(api->handle, "lotuskey_set_input_method");
-    api->set_grammar   = (fn_set_grammar)dlsym(api->handle, "lotuskey_set_grammar_profile");
-    api->get_grammar   = (fn_get_grammar)dlsym(api->handle, "lotuskey_get_grammar_profile");
-    api->set_bilingual = (fn_set_bool)dlsym(api->handle, "lotuskey_set_smart_bilingual");
-    api->set_modern    = (fn_set_bool)dlsym(api->handle, "lotuskey_set_modern_orthography");
-    api->set_quick     = (fn_set_bool)dlsym(api->handle, "lotuskey_set_quick_telex");
-    api->feed_char     = (fn_feed_char)dlsym(api->handle, "lotuskey_feed_char");
-    api->feed_backspace= (fn_feed_bs)dlsym(api->handle, "lotuskey_feed_backspace");
-    api->feed_key      = (fn_feed_key)dlsym(api->handle, "lotuskey_feed_key");
-    api->commit_word   = (fn_commit)dlsym(api->handle, "lotuskey_commit_word");
-    api->feed_char_ex  = (fn_feed_char_ex)dlsym(api->handle, "lotuskey_feed_char_ex");
-    api->get_action    = (fn_get_action)dlsym(api->handle, "lotuskey_get_last_action");
-    api->get_backspaces= (fn_get_bs)dlsym(api->handle, "lotuskey_get_last_backspaces");
-    api->get_text      = (fn_get_text)dlsym(api->handle, "lotuskey_get_last_text");
-    api->get_override  = (fn_get_bool)dlsym(api->handle, "lotuskey_get_last_is_override");
-    api->is_composing  = (fn_is_composing)dlsym(api->handle, "lotuskey_is_composing");
-    api->get_composing = (fn_get_ctext)dlsym(api->handle, "lotuskey_get_composing_text");
-    api->get_raw       = (fn_get_ctext)dlsym(api->handle, "lotuskey_get_raw_text");
-    api->append_context= (fn_append_ctx)dlsym(api->handle, "lotuskey_append_context");
-    api->sync_armed    = (fn_sync_armed)dlsym(api->handle, "lotuskey_sync_armed_word");
-    api->get_version   = (fn_get_version)dlsym(api->handle, "lotuskey_get_version");
-#undef LOAD
+#define LOAD_SYM(field, sym_name) do { \
+        void *proc = dlsym(api->handle, sym_name); \
+        if (!proc) { \
+            fprintf(stderr, "Missing symbol: %s\n", sym_name); \
+            unload_api(api); \
+            return 1; \
+        } \
+        memcpy(&api->field, &proc, sizeof(api->field)); \
+    } while (0)
+#endif
+
+    LOAD_SYM(create,         "lotuskey_create_session");
+    LOAD_SYM(destroy,        "lotuskey_destroy_session");
+    LOAD_SYM(reset,          "lotuskey_reset_session");
+    LOAD_SYM(set_input,      "lotuskey_set_input_method");
+    LOAD_SYM(set_grammar,    "lotuskey_set_grammar_profile");
+    LOAD_SYM(get_grammar,    "lotuskey_get_grammar_profile");
+    LOAD_SYM(set_bilingual,  "lotuskey_set_smart_bilingual");
+    LOAD_SYM(set_modern,     "lotuskey_set_modern_orthography");
+    LOAD_SYM(set_quick,      "lotuskey_set_quick_telex");
+    LOAD_SYM(feed_char,      "lotuskey_feed_char");
+    LOAD_SYM(feed_backspace, "lotuskey_feed_backspace");
+    LOAD_SYM(feed_key,       "lotuskey_feed_key");
+    LOAD_SYM(commit_word,    "lotuskey_commit_word");
+    LOAD_SYM(feed_char_ex,   "lotuskey_feed_char_ex");
+    LOAD_SYM(get_action,     "lotuskey_get_last_action");
+    LOAD_SYM(get_backspaces, "lotuskey_get_last_backspaces");
+    LOAD_SYM(get_text,       "lotuskey_get_last_text");
+    LOAD_SYM(get_override,   "lotuskey_get_last_is_override");
+    LOAD_SYM(is_composing,   "lotuskey_is_composing");
+    LOAD_SYM(get_composing,  "lotuskey_get_composing_text");
+    LOAD_SYM(get_raw,        "lotuskey_get_raw_text");
+    LOAD_SYM(append_context, "lotuskey_append_context");
+    LOAD_SYM(sync_armed,     "lotuskey_sync_armed_word");
+    LOAD_SYM(get_version,    "lotuskey_get_version");
+#undef LOAD_SYM
     return 0;
 }
 
@@ -172,8 +222,29 @@ static void check_text(const char *test, struct API *a, struct API *b,
     }
 }
 
+static void check_golden(const char *test, struct API *a, struct API *b,
+                         lotuskey_session_t sa, lotuskey_session_t sb,
+                         const char *expected_utf8) {
+    const char *ca = safe_str(a->get_composing(sa));
+    const char *cb = safe_str(b->get_composing(sb));
+    if (strcmp(ca, expected_utf8) == 0 && strcmp(cb, expected_utf8) == 0) {
+        printf("  [%s] %-40s golden='%s'\n", TEST_PASS, test, ca);
+        g_pass++;
+    } else {
+        printf("  [%s] %-40s expected='%s' got a='%s' b='%s'\n",
+               TEST_FAIL, test, expected_utf8, ca, cb);
+        g_fail++;
+    }
+}
+
 int main(int argc, char *argv[]) {
+    (void)check_raw;
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    const char *prebuilt_path = "LotusKeyCAPI.dll";
+#else
     const char *prebuilt_path = "lib/libLotusKeyCAPI.so";
+#endif
     const char *source_path = NULL;
 
     if (argc >= 2) prebuilt_path = argv[1];
@@ -184,7 +255,10 @@ int main(int argc, char *argv[]) {
 
     /* If only one library specified, test against itself */
     if (source_path) {
-        if (load_api(source_path, &src)) return 1;
+        if (load_api(source_path, &src)) {
+            unload_api(&pre);
+            return 1;
+        }
     } else {
         src = pre;
     }
@@ -518,6 +592,62 @@ int main(int argc, char *argv[]) {
 
         pre.destroy(sa); src.destroy(sb);
     }
+
+    /* ============================================================ */
+    /* Test 10: Golden Vietnamese output assertions */
+    /* ============================================================ */
+    printf("\n--- Golden Output Assertions ---\n");
+    {
+        lotuskey_session_t sa = pre.create(), sb = src.create();
+        pre.set_input(sa, LOTUSKEY_INPUT_TELEX);
+        src.set_input(sb, LOTUSKEY_INPUT_TELEX);
+        pre.set_grammar(sa, LOTUSKEY_GRAMMAR_CLASSIC);
+        src.set_grammar(sb, LOTUSKEY_GRAMMAR_CLASSIC);
+        pre.set_modern(sa, true);     src.set_modern(sb, true);
+        pre.set_bilingual(sa, false); src.set_bilingual(sb, false);
+        pre.set_quick(sa, false);     src.set_quick(sb, false);
+
+        /* "tieengs" -> "tiếng" */
+        type_string(&pre, sa, "tieengs"); type_string(&src, sb, "tieengs");
+        check_golden("Golden 'tieengs' == tiếng", &pre, &src, sa, sb, "ti\xe1\xba\xbf" "ng");
+        pre.reset(sa); src.reset(sb);
+
+        /* "vieetj" -> "việt" */
+        type_string(&pre, sa, "vieetj"); type_string(&src, sb, "vieetj");
+        check_golden("Golden 'vieetj' == việt", &pre, &src, sa, sb, "vi\xe1\xbb\x87" "t");
+        pre.reset(sa); src.reset(sb);
+
+        /* "uwowcs" -> "ước" */
+        type_string(&pre, sa, "uwowcs"); type_string(&src, sb, "uwowcs");
+        check_golden("Golden 'uwowcs' == ước", &pre, &src, sa, sb, "\xc6\xb0\xe1\xbb\x9b" "c");
+        pre.reset(sa); src.reset(sb);
+
+        /* "dduwowcj" -> "được", "duwowcj" -> "dược" */
+        type_string(&pre, sa, "dduwowcj"); type_string(&src, sb, "dduwowcj");
+        check_golden("Golden 'dduwowcj' == được", &pre, &src, sa, sb, "\xc4\x91\xc6\xb0\xe1\xbb\xa3" "c");
+        pre.reset(sa); src.reset(sb);
+
+        type_string(&pre, sa, "duwowcj"); type_string(&src, sb, "duwowcj");
+        check_golden("Golden 'duwowcj' == dược", &pre, &src, sa, sb, "d\xc6\xb0\xe1\xbb\xa3" "c");
+        pre.reset(sa); src.reset(sb);
+
+        /* "hoaf": modern orthography (oà/oè) vs traditional (òa/òe) */
+        type_string(&pre, sa, "hoaf"); type_string(&src, sb, "hoaf");
+        check_golden("Golden modern 'hoaf' == hoà", &pre, &src, sa, sb, "ho\xc3\xa0");
+        pre.reset(sa); src.reset(sb);
+
+        pre.set_modern(sa, false); src.set_modern(sb, false);
+        type_string(&pre, sa, "hoaf"); type_string(&src, sb, "hoaf");
+        check_golden("Golden classic 'hoaf' == hòa", &pre, &src, sa, sb, "h\xc3\xb2" "a");
+        pre.reset(sa); src.reset(sb);
+
+        pre.destroy(sa); src.destroy(sb);
+    }
+
+    if (source_path) {
+        unload_api(&src);
+    }
+    unload_api(&pre);
 
     /* ============================================================ */
     /* Summary */

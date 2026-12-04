@@ -16,7 +16,21 @@ extern void *memcpy(void *dest, const void *src, size_t n);
 extern void *memset(void *s, int c, size_t n);
 extern size_t strlen(const char *s);
 #endif
+#ifndef LOTUSKEY_BUILDING_DLL
+#define LOTUSKEY_BUILDING_DLL 1
+#endif
 #include "lotuskey.h"
+
+#if defined(_MSC_VER)
+    #define LOTUSKEY_ALIGN32_PRE __declspec(align(32))
+    #define LOTUSKEY_ALIGN32_POST
+#elif defined(__GNUC__) || defined(__clang__)
+    #define LOTUSKEY_ALIGN32_PRE
+    #define LOTUSKEY_ALIGN32_POST __attribute__((aligned(32)))
+#else
+    #define LOTUSKEY_ALIGN32_PRE
+    #define LOTUSKEY_ALIGN32_POST
+#endif
 
 typedef union {
     uint8_t  u8[16];
@@ -64,7 +78,7 @@ static inline void lk_st128(uint64_t a, lk_xmm_t v) {
     memcpy((void *)(uintptr_t)a, &v, 16);
 }
 
-static const uint8_t lk_rodata[22816] __attribute__((aligned(32))) = {
+LOTUSKEY_ALIGN32_PRE static const uint8_t lk_rodata[22816] LOTUSKEY_ALIGN32_POST = {
     0x90, 0x23, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff,
     0x60, 0x23, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff,
     0x20, 0x23, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff, 0x02, 0x1e, 0xfe, 0xff,
@@ -1744,7 +1758,7 @@ static uint64_t lk_raw_sync_armed_word(uint64_t rdi, uint64_t rsi, uint64_t rdx,
 static uint64_t lk_raw_get_version(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9);
 
 static uint64_t lk_fn_8040(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -1885,7 +1899,7 @@ L_80d8:;
 }
 
 static uint64_t lk_fn_80f0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[264] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[264] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 200);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -1957,7 +1971,7 @@ L_8168:;
 }
 
 static uint64_t lk_fn_8180(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2025,7 +2039,7 @@ L_81d5:;
 }
 
 static uint64_t lk_fn_81e0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2108,7 +2122,7 @@ L_8255:;
 }
 
 static uint64_t lk_fn_8260(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2191,7 +2205,7 @@ L_82d5:;
 }
 
 static uint64_t lk_fn_82e0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2279,7 +2293,7 @@ L_8360:;
 }
 
 static uint64_t lk_fn_8370(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2469,7 +2483,7 @@ L_8460:;
 }
 
 static uint64_t lk_fn_8470(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2560,7 +2574,7 @@ L_8506:;
 }
 
 static uint64_t lk_fn_8520(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2651,7 +2665,7 @@ L_85c6:;
 }
 
 static uint64_t lk_fn_85e0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2742,7 +2756,7 @@ L_8686:;
 }
 
 static uint64_t lk_fn_86a0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2855,7 +2869,7 @@ L_8760:;
 }
 
 static uint64_t lk_fn_8770(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -2946,7 +2960,7 @@ L_87d8:;
 }
 
 static uint64_t lk_fn_87f0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -3034,7 +3048,7 @@ L_8880:;
 }
 
 static uint64_t lk_fn_8890(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -3325,7 +3339,7 @@ L_8a68:;
 }
 
 static uint64_t lk_fn_8a80(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[376] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[376] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 312);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -3561,7 +3575,7 @@ L_8c53:;
 }
 
 static uint64_t lk_fn_8c60(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[672] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[672] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 608);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -5243,7 +5257,7 @@ L_9866:;
 }
 
 static uint64_t lk_fn_9880(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[528] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[528] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 464);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -6261,7 +6275,7 @@ L_a050:;
 }
 
 static uint64_t lk_fn_a070(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[568] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[568] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 504);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -7099,7 +7113,7 @@ L_a751:;
 }
 
 static uint64_t lk_fn_a760(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[2664] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[2664] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 2600);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -9339,7 +9353,7 @@ L_bdc1:;
 }
 
 static uint64_t lk_fn_bdd0(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[696] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[696] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 632);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -14094,7 +14108,7 @@ L_e84b:;
 }
 
 static uint64_t lk_fn_e880(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[3600] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[3600] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 3536);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -14226,7 +14240,7 @@ L_ea17:;
 }
 
 static uint64_t lk_fn_ea20(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[360] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[360] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 296);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -14516,7 +14530,7 @@ L_ec1f:;
 }
 
 static uint64_t lk_fn_ec30(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[808] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[808] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 744);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15149,7 +15163,7 @@ L_f388:;
 }
 
 static uint64_t lk_raw_create_session(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[264] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[264] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 200);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15278,7 +15292,7 @@ static uint64_t lk_raw_create_session(uint64_t rdi, uint64_t rsi, uint64_t rdx, 
 }
 
 static uint64_t lk_raw_destroy_session(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15299,7 +15313,7 @@ L_f9c8:;
 }
 
 static uint64_t lk_raw_reset_session(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15390,7 +15404,7 @@ L_fae0:;
 }
 
 static uint64_t lk_raw_set_input_method(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15483,7 +15497,7 @@ L_fbf8:;
 }
 
 static uint64_t lk_raw_set_grammar_profile(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15511,7 +15525,7 @@ L_fc13:;
 }
 
 static uint64_t lk_raw_get_grammar_profile(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15533,7 +15547,7 @@ L_fc30:;
 }
 
 static uint64_t lk_raw_set_smart_bilingual(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15553,7 +15567,7 @@ L_fc4d:;
 }
 
 static uint64_t lk_raw_set_modern_orthography(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15573,7 +15587,7 @@ L_fc5d:;
 }
 
 static uint64_t lk_raw_set_quick_telex(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15593,7 +15607,7 @@ L_fc6d:;
 }
 
 static uint64_t lk_raw_feed_char(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[272] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[272] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 208);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15820,7 +15834,7 @@ L_fe70:;
 }
 
 static uint64_t lk_raw_commit_word(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[272] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[272] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 208);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -15894,7 +15908,7 @@ L_ff20:;
 }
 
 static uint64_t lk_raw_feed_backspace(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[280] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[280] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 216);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16418,7 +16432,7 @@ L_104ed:;
 }
 
 static uint64_t lk_raw_feed_key(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16462,7 +16476,7 @@ L_10538:;
 }
 
 static uint64_t lk_raw_feed_char_ex(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16509,7 +16523,7 @@ L_1057a:;
 }
 
 static uint64_t lk_raw_get_last_action(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16533,7 +16547,7 @@ L_10591:;
 }
 
 static uint64_t lk_raw_get_last_backspaces(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16557,7 +16571,7 @@ L_105b1:;
 }
 
 static uint64_t lk_raw_get_last_text(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16577,7 +16591,7 @@ static uint64_t lk_raw_get_last_text(uint64_t rdi, uint64_t rsi, uint64_t rdx, u
 }
 
 static uint64_t lk_raw_get_last_is_override(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16601,7 +16615,7 @@ L_105f2:;
 }
 
 static uint64_t lk_raw_is_composing(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16629,7 +16643,7 @@ L_10616:;
 }
 
 static uint64_t lk_raw_get_composing_text(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16686,7 +16700,7 @@ L_10696:;
 }
 
 static uint64_t lk_raw_get_raw_text(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16743,7 +16757,7 @@ L_10716:;
 }
 
 static uint64_t lk_raw_append_context(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16767,7 +16781,7 @@ L_10738:;
 }
 
 static uint64_t lk_raw_sync_armed_word(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16787,7 +16801,7 @@ L_10750:;
 }
 
 static uint64_t lk_raw_get_version(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9) {
-    uint8_t stack_buf[256] __attribute__((aligned(32)));
+    LOTUSKEY_ALIGN32_PRE uint8_t stack_buf[256] LOTUSKEY_ALIGN32_POST;
     uint64_t rax = 0, rbx = 0, rbp = 0, rsp = (uint64_t)(uintptr_t)(stack_buf + 192);
     uint64_t r10 = 0, r11 = 0, r12 = 0, r13 = 0, r14 = 0, r15 = 0;
     lk_xmm_t xmm0 = {{0}}, xmm1 = {{0}}, xmm2 = {{0}}, xmm3 = {{0}}, xmm4 = {{0}}, xmm5 = {{0}}, xmm6 = {{0}};
@@ -16802,75 +16816,75 @@ static uint64_t lk_raw_get_version(uint64_t rdi, uint64_t rsi, uint64_t rdx, uin
 }
 
 
-lotuskey_session_t lotuskey_create_session(void) {
+LOTUSKEY_API lotuskey_session_t lotuskey_create_session(void) {
     return (lotuskey_session_t)(uintptr_t)lk_raw_create_session(0, 0, 0, 0, 0, 0);
 }
-void lotuskey_destroy_session(lotuskey_session_t session) {
+LOTUSKEY_API void lotuskey_destroy_session(lotuskey_session_t session) {
     lk_raw_destroy_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-void lotuskey_reset_session(lotuskey_session_t session) {
+LOTUSKEY_API void lotuskey_reset_session(lotuskey_session_t session) {
     lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-void lotuskey_set_input_method(lotuskey_session_t session, lotuskey_input_method_t method) {
+LOTUSKEY_API void lotuskey_set_input_method(lotuskey_session_t session, lotuskey_input_method_t method) {
     lk_raw_set_input_method((uint64_t)(uintptr_t)session, (uint32_t)method, 0, 0, 0, 0);
 }
-void lotuskey_set_grammar_profile(lotuskey_session_t session, int32_t profile) {
+LOTUSKEY_API void lotuskey_set_grammar_profile(lotuskey_session_t session, int32_t profile) {
     lk_raw_set_grammar_profile((uint64_t)(uintptr_t)session, (uint32_t)profile, 0, 0, 0, 0);
 }
-int32_t lotuskey_get_grammar_profile(lotuskey_session_t session) {
+LOTUSKEY_API int32_t lotuskey_get_grammar_profile(lotuskey_session_t session) {
     return (int32_t)lk_raw_get_grammar_profile((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-void lotuskey_set_smart_bilingual(lotuskey_session_t session, bool enabled) {
+LOTUSKEY_API void lotuskey_set_smart_bilingual(lotuskey_session_t session, bool enabled) {
     lk_raw_set_smart_bilingual((uint64_t)(uintptr_t)session, enabled ? 1 : 0, 0, 0, 0, 0);
 }
-void lotuskey_set_modern_orthography(lotuskey_session_t session, bool enabled) {
+LOTUSKEY_API void lotuskey_set_modern_orthography(lotuskey_session_t session, bool enabled) {
     lk_raw_set_modern_orthography((uint64_t)(uintptr_t)session, enabled ? 1 : 0, 0, 0, 0, 0);
 }
-void lotuskey_set_quick_telex(lotuskey_session_t session, bool enabled) {
+LOTUSKEY_API void lotuskey_set_quick_telex(lotuskey_session_t session, bool enabled) {
     lk_raw_set_quick_telex((uint64_t)(uintptr_t)session, enabled ? 1 : 0, 0, 0, 0, 0);
 }
-int32_t lotuskey_feed_char(lotuskey_session_t session, uint32_t codepoint) {
+LOTUSKEY_API int32_t lotuskey_feed_char(lotuskey_session_t session, uint32_t codepoint) {
     return (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
 }
-int32_t lotuskey_feed_backspace(lotuskey_session_t session) {
+LOTUSKEY_API int32_t lotuskey_feed_backspace(lotuskey_session_t session) {
     return (int32_t)lk_raw_feed_backspace((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-int32_t lotuskey_feed_key(lotuskey_session_t session, uint32_t key_code, char char_code, uint32_t modifiers) {
+LOTUSKEY_API int32_t lotuskey_feed_key(lotuskey_session_t session, uint32_t key_code, char char_code, uint32_t modifiers) {
     return (int32_t)lk_raw_feed_key((uint64_t)(uintptr_t)session, key_code, (uint8_t)char_code, modifiers, 0, 0);
 }
-int32_t lotuskey_commit_word(lotuskey_session_t session) {
+LOTUSKEY_API int32_t lotuskey_commit_word(lotuskey_session_t session) {
     return (int32_t)lk_raw_commit_word((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-int32_t lotuskey_feed_char_ex(lotuskey_session_t session, uint32_t codepoint, int32_t* out_backspaces, const char** out_text) {
+LOTUSKEY_API int32_t lotuskey_feed_char_ex(lotuskey_session_t session, uint32_t codepoint, int32_t* out_backspaces, const char** out_text) {
     return (int32_t)lk_raw_feed_char_ex((uint64_t)(uintptr_t)session, codepoint, (uint64_t)(uintptr_t)out_backspaces, (uint64_t)(uintptr_t)out_text, 0, 0);
 }
-int32_t lotuskey_get_last_action(lotuskey_session_t session) {
+LOTUSKEY_API int32_t lotuskey_get_last_action(lotuskey_session_t session) {
     return (int32_t)lk_raw_get_last_action((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-int32_t lotuskey_get_last_backspaces(lotuskey_session_t session) {
+LOTUSKEY_API int32_t lotuskey_get_last_backspaces(lotuskey_session_t session) {
     return (int32_t)lk_raw_get_last_backspaces((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-const char* lotuskey_get_last_text(lotuskey_session_t session) {
+LOTUSKEY_API const char* lotuskey_get_last_text(lotuskey_session_t session) {
     return (const char*)(uintptr_t)lk_raw_get_last_text((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-bool lotuskey_get_last_is_override(lotuskey_session_t session) {
+LOTUSKEY_API bool lotuskey_get_last_is_override(lotuskey_session_t session) {
     return (bool)(lk_raw_get_last_is_override((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0) & 1);
 }
-bool lotuskey_is_composing(lotuskey_session_t session) {
+LOTUSKEY_API bool lotuskey_is_composing(lotuskey_session_t session) {
     return (bool)(lk_raw_is_composing((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0) & 1);
 }
-const char* lotuskey_get_composing_text(lotuskey_session_t session) {
+LOTUSKEY_API const char* lotuskey_get_composing_text(lotuskey_session_t session) {
     return (const char*)(uintptr_t)lk_raw_get_composing_text((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-const char* lotuskey_get_raw_text(lotuskey_session_t session) {
+LOTUSKEY_API const char* lotuskey_get_raw_text(lotuskey_session_t session) {
     return (const char*)(uintptr_t)lk_raw_get_raw_text((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
-void lotuskey_append_context(lotuskey_session_t session, const char* context_word) {
+LOTUSKEY_API void lotuskey_append_context(lotuskey_session_t session, const char* context_word) {
     lk_raw_append_context((uint64_t)(uintptr_t)session, (uint64_t)(uintptr_t)context_word, 0, 0, 0, 0);
 }
-void lotuskey_sync_armed_word(lotuskey_session_t session, const char* before_context_utf8) {
+LOTUSKEY_API void lotuskey_sync_armed_word(lotuskey_session_t session, const char* before_context_utf8) {
     lk_raw_sync_armed_word((uint64_t)(uintptr_t)session, (uint64_t)(uintptr_t)before_context_utf8, 0, 0, 0, 0);
 }
-const char* lotuskey_get_version(void) {
+LOTUSKEY_API const char* lotuskey_get_version(void) {
     return (const char*)(uintptr_t)lk_raw_get_version(0, 0, 0, 0, 0, 0);
 }

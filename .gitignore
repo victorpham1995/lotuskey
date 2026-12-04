@@ -12,7 +12,9 @@ __pycache__/
 *.log
 .env
 nohup.out
+build/
 dist/
+.lotus-docs/
 *.AppImage
 *.tar.gz
 tests/test_capi_parity

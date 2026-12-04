@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LotusKey - Configuration Manager
+LotusKey - Configuration Manage
 Manages config.json, config.env, macros.conf, autostart entries,
 macro import/export (UniKey/EVKey .txt & .json), and bidirectional charset conversion.
 """
@@ -35,7 +35,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "ui_lang": "vi",             # "vi" or "en"
     "input_method": 0,           # 0: Telex, 1: VNI, 2: Telex+VNI
     "output_mode": "preedit",    # "preedit", "surrounding", "forward"
-    "im_framework": "auto",      # "auto", "ibus", "fcitx5", "fcitx", "uinput"
+    "im_framework": "auto",      # "auto", "ibus", "fcitx5", "uinput"
     "charset": 0,                # 0: Unicode NFC, 31: Unicode NFD, 27: TCVN3, 34: VNI Windows
     "free_tone_marking": True,
     "modern_tone_style": True,
@@ -53,10 +53,20 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "quick_telex": False,
     "preedit_underline": False,
     "autostart": True,
-    "icon_style": "flag",        # "flag", "badge", "lotus", "symbolic"
-    "flag_variant": "us",        # "us", "uk"
+    "icon_style": "flag",        # "flag", "monogram", "badge", "lotus", "symbolic"
+    "flag_variant": "us",        # "us", "uk", "e"
     "restore_key": "esc",        # "esc", "shift_backspace", "none"
     "theme": "auto",             # "auto", "dark", "light"
+    "accent_source": "system",   # "system", "lotus", "custom"
+    "accent_custom_hex": "#D81B60",
+    "surface_style": "adaptive", # "adaptive", "solid"
+    "tint_badge_icon": False,
+    "use_ime": False,
+    "ime_browser": True,
+    "ime_uwp": False,
+    "sound_enabled": True,
+    "run_as_admin": False,
+    "special_cases": {},
     "excluded_apps": list(DEFAULT_EXCLUDED_APPS),
 }
 
@@ -164,9 +174,6 @@ def set_autostart(enabled: bool, preferred_framework: str = "auto") -> None:
             elif effective == "fcitx5":
                 engine_exec = "fcitx5 -d"
                 comment = "LotusKey Vietnamese Input (Fcitx5)"
-            elif effective == "fcitx":
-                engine_exec = "fcitx -d"
-                comment = "LotusKey Vietnamese Input (Fcitx4)"
             elif effective == "uinput":
                 engine_exec = f"{get_uinput_binary()} --daemon"
                 comment = "LotusKey Vietnamese Input (UInput)"
@@ -472,6 +479,88 @@ def convert_vietnamese_text(
     return "".join(result)
 
 
+def _normalize_hex_color(value: Any, default: str = "#D81B60") -> str:
+    if isinstance(value, str):
+        s = value.strip()
+        if s.startswith("#"):
+            s = s[1:]
+        elif s.lower().startswith("0x"):
+            s = s[2:]
+        if len(s) == 3 and all(c in "0123456789abcdefABCDEF" for c in s):
+            return "#" + "".join(c * 2 for c in s).upper()
+        if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+            return "#" + s.upper()
+    return default
+
+
+def _parse_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("true", "1", "yes", "on"):
+            return True
+        if lowered in ("false", "0", "no", "off"):
+            return False
+    return default
+
+
+def _normalize_special_cases(value: Any) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    normalized: Dict[str, Any] = {}
+    for k, v in value.items():
+        if isinstance(k, str):
+            key = k.strip()
+            if key:
+                normalized[key] = dict(v) if isinstance(v, dict) else v
+    return normalized
+
+
+def _normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    if cfg.get("ui_lang") not in ("vi", "en"):
+        cfg["ui_lang"] = "vi"
+    icon_style = str(cfg.get("icon_style", "flag")).lower().strip()
+    cfg["icon_style"] = (
+        icon_style
+        if icon_style in ("flag", "monogram", "badge", "lotus", "symbolic")
+        else "flag"
+    )
+    flag_variant = str(cfg.get("flag_variant", "us")).lower().strip()
+    cfg["flag_variant"] = flag_variant if flag_variant in ("us", "uk", "e") else "us"
+    if cfg.get("restore_key") not in ("esc", "shift_backspace", "none"):
+        cfg["restore_key"] = "esc"
+
+    theme = str(cfg.get("theme", "auto")).lower().strip()
+    cfg["theme"] = theme if theme in ("auto", "dark", "light") else "auto"
+
+    accent_source = str(cfg.get("accent_source", "system")).lower().strip()
+    cfg["accent_source"] = accent_source if accent_source in ("system", "lotus", "custom") else "system"
+    cfg["accent_custom_hex"] = _normalize_hex_color(cfg.get("accent_custom_hex"), "#D81B60")
+
+    surface_style = str(cfg.get("surface_style", "adaptive")).lower().strip()
+    cfg["surface_style"] = surface_style if surface_style in ("adaptive", "solid") else "adaptive"
+
+    cfg["tint_badge_icon"] = _parse_bool(cfg.get("tint_badge_icon"), False)
+    cfg["use_ime"] = _parse_bool(cfg.get("use_ime"), False)
+    cfg["ime_browser"] = _parse_bool(cfg.get("ime_browser"), True)
+    cfg["ime_uwp"] = _parse_bool(cfg.get("ime_uwp"), False)
+    cfg["sound_enabled"] = _parse_bool(cfg.get("sound_enabled"), True)
+    cfg["run_as_admin"] = _parse_bool(cfg.get("run_as_admin"), False)
+    cfg["special_cases"] = _normalize_special_cases(cfg.get("special_cases"))
+
+    try:
+        cs_val = int(cfg.get("charset", 0))
+    except (ValueError, TypeError):
+        cs_val = 0
+    cfg["charset"] = {9: 31, 5: 27, 12: 34}.get(cs_val, cs_val if cs_val in (0, 31, 27, 34) else 0)
+    if not isinstance(cfg.get("excluded_apps"), list):
+        cfg["excluded_apps"] = list(DEFAULT_EXCLUDED_APPS)
+    return cfg
+
+
 def _parse_env_file() -> Dict[str, Any]:
     cfg_updates: Dict[str, Any] = {}
     if not os.path.exists(CONFIG_ENV_FILE):
@@ -538,10 +627,10 @@ def _parse_env_file() -> Dict[str, Any]:
                 elif k == "AUTOSTART":
                     cfg_updates["autostart"] = (v.lower() not in ("false", "0"))
                 elif k == "ICON_STYLE":
-                    if v.lower() in ("flag", "badge", "lotus", "symbolic"):
+                    if v.lower() in ("flag", "monogram", "badge", "lotus", "symbolic"):
                         cfg_updates["icon_style"] = v.lower()
                 elif k == "FLAG_VARIANT":
-                    if v.lower() in ("us", "uk"):
+                    if v.lower() in ("us", "uk", "e"):
                         cfg_updates["flag_variant"] = v.lower()
                 elif k == "RESTORE_KEY":
                     if v.lower() in ("esc", "shift_backspace", "none"):
@@ -549,6 +638,28 @@ def _parse_env_file() -> Dict[str, Any]:
                 elif k == "THEME":
                     if v.lower() in ("auto", "dark", "light"):
                         cfg_updates["theme"] = v.lower()
+                elif k == "ACCENT_SOURCE":
+                    if v.lower() in ("system", "lotus", "custom"):
+                        cfg_updates["accent_source"] = v.lower()
+                elif k == "ACCENT_CUSTOM_HEX":
+                    norm_hex = _normalize_hex_color(v, "")
+                    if norm_hex:
+                        cfg_updates["accent_custom_hex"] = norm_hex
+                elif k == "SURFACE_STYLE":
+                    if v.lower() in ("adaptive", "solid"):
+                        cfg_updates["surface_style"] = v.lower()
+                elif k == "TINT_BADGE_ICON":
+                    cfg_updates["tint_badge_icon"] = (v.lower() in ("true", "1"))
+                elif k == "USE_IME":
+                    cfg_updates["use_ime"] = (v.lower() in ("true", "1"))
+                elif k == "IME_BROWSER":
+                    cfg_updates["ime_browser"] = (v.lower() not in ("false", "0"))
+                elif k == "IME_UWP":
+                    cfg_updates["ime_uwp"] = (v.lower() in ("true", "1"))
+                elif k == "SOUND_ENABLED":
+                    cfg_updates["sound_enabled"] = (v.lower() not in ("false", "0"))
+                elif k == "RUN_AS_ADMIN":
+                    cfg_updates["run_as_admin"] = (v.lower() in ("true", "1"))
     except OSError:
         pass
     return cfg_updates
@@ -559,12 +670,15 @@ def load_config() -> Dict[str, Any]:
     if not os.path.exists(CONFIG_FILE) and not os.path.exists(CONFIG_ENV_FILE):
         cfg_init = DEFAULT_CONFIG.copy()
         cfg_init["excluded_apps"] = list(DEFAULT_EXCLUDED_APPS)
+        cfg_init["special_cases"] = {}
+        _normalize_config(cfg_init)
         save_config(cfg_init)
         load_macros()
         return cfg_init
 
     cfg = DEFAULT_CONFIG.copy()
     cfg["excluded_apps"] = list(DEFAULT_EXCLUDED_APPS)
+    cfg["special_cases"] = {}
 
     if os.path.exists(CONFIG_FILE):
         try:
@@ -582,6 +696,7 @@ def load_config() -> Dict[str, Any]:
             if env_mtime > json_mtime:
                 env_updates = _parse_env_file()
                 cfg.update(env_updates)
+                _normalize_config(cfg)
                 with open(CONFIG_FILE, "w", encoding="utf-8") as f:
                     json.dump(cfg, f, indent=4, ensure_ascii=False)
                 _secure_file(CONFIG_FILE)
@@ -589,29 +704,14 @@ def load_config() -> Dict[str, Any]:
             pass
 
     if not os.path.exists(CONFIG_ENV_FILE):
+        _normalize_config(cfg)
         _write_env_file(cfg)
     if not os.path.exists(MACROS_CONF_FILE):
         load_macros()
 
     if "autostart" not in cfg:
         cfg["autostart"] = is_autostart_enabled()
-    if cfg.get("ui_lang") not in ("vi", "en"):
-        cfg["ui_lang"] = "vi"
-    if cfg.get("icon_style") not in ("flag", "badge", "lotus", "symbolic"):
-        cfg["icon_style"] = "flag"
-    if cfg.get("flag_variant") not in ("us", "uk"):
-        cfg["flag_variant"] = "us"
-    if cfg.get("restore_key") not in ("esc", "shift_backspace", "none"):
-        cfg["restore_key"] = "esc"
-    if cfg.get("theme") not in ("auto", "dark", "light"):
-        cfg["theme"] = "auto"
-    try:
-        cs_val = int(cfg.get("charset", 0))
-    except (ValueError, TypeError):
-        cs_val = 0
-    cfg["charset"] = {9: 31, 5: 27, 12: 34}.get(cs_val, cs_val if cs_val in (0, 31, 27, 34) else 0)
-    if not isinstance(cfg.get("excluded_apps"), list):
-        cfg["excluded_apps"] = list(DEFAULT_EXCLUDED_APPS)
+    _normalize_config(cfg)
 
     return cfg
 
@@ -625,7 +725,22 @@ def _write_env_file(cfg: Dict[str, Any]) -> None:
         icon_style = cfg.get("icon_style", "flag")
         flag_variant = cfg.get("flag_variant", "us")
         restore_key = cfg.get("restore_key", "esc")
-        theme = cfg.get("theme", "auto")
+        theme = str(cfg.get("theme", "auto")).lower().strip()
+        if theme not in ("auto", "dark", "light"):
+            theme = "auto"
+        accent_source = str(cfg.get("accent_source", "system")).lower().strip()
+        if accent_source not in ("system", "lotus", "custom"):
+            accent_source = "system"
+        accent_custom_hex = _normalize_hex_color(cfg.get("accent_custom_hex"), "#D81B60")
+        surface_style = str(cfg.get("surface_style", "adaptive")).lower().strip()
+        if surface_style not in ("adaptive", "solid"):
+            surface_style = "adaptive"
+        tint_badge_icon = _parse_bool(cfg.get("tint_badge_icon"), False)
+        use_ime = _parse_bool(cfg.get("use_ime"), False)
+        ime_browser = _parse_bool(cfg.get("ime_browser"), True)
+        ime_uwp = _parse_bool(cfg.get("ime_uwp"), False)
+        sound_enabled = _parse_bool(cfg.get("sound_enabled"), True)
+        run_as_admin = _parse_bool(cfg.get("run_as_admin"), False)
         with open(CONFIG_ENV_FILE, "w", encoding="utf-8") as f:
             f.write(f'ENABLED="{"true" if cfg.get("enabled", True) else "false"}"\n')
             f.write(f'UI_LANG="{ui_lang}"\n')
@@ -653,6 +768,15 @@ def _write_env_file(cfg: Dict[str, Any]) -> None:
             f.write(f'FLAG_VARIANT="{flag_variant}"\n')
             f.write(f'RESTORE_KEY="{restore_key}"\n')
             f.write(f'THEME="{theme}"\n')
+            f.write(f'ACCENT_SOURCE="{accent_source}"\n')
+            f.write(f'ACCENT_CUSTOM_HEX="{accent_custom_hex}"\n')
+            f.write(f'SURFACE_STYLE="{surface_style}"\n')
+            f.write(f'TINT_BADGE_ICON="{"true" if tint_badge_icon else "false"}"\n')
+            f.write(f'USE_IME="{"true" if use_ime else "false"}"\n')
+            f.write(f'IME_BROWSER="{"true" if ime_browser else "false"}"\n')
+            f.write(f'IME_UWP="{"true" if ime_uwp else "false"}"\n')
+            f.write(f'SOUND_ENABLED="{"true" if sound_enabled else "false"}"\n')
+            f.write(f'RUN_AS_ADMIN="{"true" if run_as_admin else "false"}"\n')
         _secure_file(CONFIG_ENV_FILE)
     except OSError:
         pass
@@ -661,12 +785,17 @@ def _write_env_file(cfg: Dict[str, Any]) -> None:
 def save_config(cfg: Dict[str, Any]) -> bool:
     try:
         _secure_dir(CONFIG_DIR)
+        cfg_to_save = DEFAULT_CONFIG.copy()
+        cfg_to_save["excluded_apps"] = list(DEFAULT_EXCLUDED_APPS)
+        cfg_to_save["special_cases"] = {}
+        cfg_to_save.update(cfg)
+        _normalize_config(cfg_to_save)
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=4, ensure_ascii=False)
+            json.dump(cfg_to_save, f, indent=4, ensure_ascii=False)
         _secure_file(CONFIG_FILE)
-        _write_env_file(cfg)
-        if "autostart" in cfg:
-            set_autostart(cfg["autostart"], cfg.get("im_framework", "auto"))
+        _write_env_file(cfg_to_save)
+        if "autostart" in cfg_to_save:
+            set_autostart(cfg_to_save["autostart"], cfg_to_save.get("im_framework", "auto"))
         return True
     except OSError:
         return False

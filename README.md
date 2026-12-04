@@ -1,8 +1,8 @@
 # LotusKey
 
-Bộ gõ tiếng Việt cho Linux (Wayland & X11), hỗ trợ giao diện song ngữ Việt / Anh và tương thích đa nền tảng bộ gõ (**IBus**, **Fcitx5**, **Fcitx4**, **Evdev/UInput**).
+Bộ gõ tiếng Việt cho Linux (Wayland & X11), hỗ trợ giao diện song ngữ Việt / Anh và tương thích đa nền tảng bộ gõ (**IBus**, **Fcitx5**, **Evdev/UInput**).
 
-Vietnamese input method for Linux (Wayland & X11) with bilingual UI (Vietnamese / English) and multi-framework support (**IBus**, **Fcitx5**, **Fcitx4**, **Evdev/UInput**).
+Vietnamese input method for Linux (Wayland & X11) with bilingual UI (Vietnamese / English) and multi-framework support (**IBus**, **Fcitx5**, **Evdev/UInput**).
 
 ---
 
@@ -11,7 +11,6 @@ Vietnamese input method for Linux (Wayland & X11) with bilingual UI (Vietnamese 
 - **Đa hệ thống bộ gõ (Multi-Backend)**:
   - **IBus (`ibus-engine-lotuskey`)**: Engine C chạy trực tiếp trên GNOME, Ubuntu, Fedora, Cinnamon, MATE, Budgie.
   - **Fcitx5 (`fcitx5`)**: Đồng bộ cấu hình và bảng gõ tắt cho KDE Plasma, Hyprland, Sway, Cosmic, LXQt.
-  - **Fcitx4 (`fcitx`)**: Hỗ trợ XFCE và các bản phân phối truyền thống.
   - **UInput Daemon (`lotuskey-uinput`)**: Daemon cấp nhân (`/dev/input` -> `/dev/uinput`) cho các Window Manager độc lập (i3wm, bspwm, dwm, Sway, Hyprland).
 - **Kiểu gõ & Bảng mã (Input Methods & Charsets)**:
   - Hỗ trợ **Telex**, **VNI** và **Telex + VNI** kết hợp.

@@ -6,6 +6,14 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <stdlib.h>
+#include <wchar.h>
+#endif
 
 /*
  * Charset IDs supported by LotusKey:
@@ -13,14 +21,12 @@
  *   9  or 31    : Unicode Tổ hợp (Combining - NFD)
  *   5  or 27    : TCVN3 (ABC)
  *   12 or 34    : VNI Windows
- *   10          : VIQR
  *   99          : ASCII (Strip diacritics)
  */
 enum {
     LOTUS_CHARSET_UNICODE          = 0,
     LOTUS_CHARSET_TCVN3_ENUM       = 5,
     LOTUS_CHARSET_COMBINING_ENUM   = 9,
-    LOTUS_CHARSET_VIQR_ENUM        = 10,
     LOTUS_CHARSET_VNI_WIN_ENUM     = 12,
     LOTUS_CHARSET_TCVN3_CFG        = 27,
     LOTUS_CHARSET_COMBINING_CFG    = 31,
@@ -269,11 +275,49 @@ typedef struct {
     size_t count;
 } LotusMacroTable;
 
+static inline FILE *lotus_fopen_utf8(const char *path, const char *mode) {
+    if (!path || !mode) return NULL;
+#ifdef _WIN32
+    int wpath_len = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    int wmode_len = MultiByteToWideChar(CP_UTF8, 0, mode, -1, NULL, 0);
+    if (wpath_len <= 0 || wmode_len <= 0) return NULL;
+
+    wchar_t wpath_stack[512];
+    wchar_t wmode_stack[32];
+    wchar_t *wpath = wpath_stack;
+    wchar_t *wmode = wmode_stack;
+
+    if (wpath_len > (int)(sizeof(wpath_stack) / sizeof(wpath_stack[0]))) {
+        wpath = (wchar_t *)malloc((size_t)wpath_len * sizeof(wchar_t));
+        if (!wpath) return NULL;
+    }
+    if (wmode_len > (int)(sizeof(wmode_stack) / sizeof(wmode_stack[0]))) {
+        wmode = (wchar_t *)malloc((size_t)wmode_len * sizeof(wchar_t));
+        if (!wmode) {
+            if (wpath != wpath_stack) free(wpath);
+            return NULL;
+        }
+    }
+
+    FILE *fp = NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, wpath_len) > 0 &&
+        MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, wmode_len) > 0) {
+        fp = _wfopen(wpath, wmode);
+    }
+
+    if (wpath != wpath_stack) free(wpath);
+    if (wmode != wmode_stack) free(wmode);
+    return fp;
+#else
+    return fopen(path, mode);
+#endif
+}
+
 static inline void lotus_macro_table_load(LotusMacroTable *table, const char *filepath) {
     if (!table) return;
     table->count = 0;
     if (!filepath) return;
-    FILE *fp = fopen(filepath, "r");
+    FILE *fp = lotus_fopen_utf8(filepath, "r");
     if (!fp) return;
 
     char line[512];

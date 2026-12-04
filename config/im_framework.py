@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LotusKey - Multi-Framework Linux Input Method Adapter
+LotusKey - Multi-Framework Linux Input Method Adapte
 Supports:
   1. IBus (GNOME, Cinnamon, Budgie, MATE, Unity, XFCE)
   2. Fcitx5 (KDE Plasma, Hyprland, Sway, Cosmic, LXQt, XFCE)
-  3. Fcitx4 (Legacy Linux Mint / XFCE)
-  4. UInput / Evdev (Universal Kernel-level Daemon for any Wayland/X11 WM)
+  3. UInput / Evdev (Universal Kernel-level Daemon for any Wayland/X11 WM)
 """
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import glob
 import os
 import platform
 import shutil
 import subprocess
+import time
 from typing import Dict, Any, List
 from config.distro_adapter import DistroAdapter
 
@@ -23,7 +27,6 @@ SUPPORTED_FRAMEWORKS = [
     ("auto", "Tự động theo Desktop (Auto-detect)"),
     ("ibus", "IBus Native Engine (GNOME / Ubuntu / Mint)"),
     ("fcitx5", "Fcitx5 Framework (KDE Plasma / Hyprland / Sway)"),
-    ("fcitx", "Fcitx4 Framework (XFCE / Legacy)"),
     ("uinput", "UInput / Evdev Kernel Daemon (Universal WM)"),
 ]
 
@@ -47,11 +50,18 @@ def detect_desktop_environment() -> Dict[str, str]:
 
     return {
         "desktop": (xdg_desktop or desktop_session or "Unknown"),
+        "desktop_session": desktop_session,
         "session_type": session_type.lower(),
         "gtk_im": gtk_im,
         "qt_im": qt_im,
         "xmodifiers": xmodifiers,
     }
+
+
+def _is_gnome_desktop(env: Dict[str, str] = None) -> bool:
+    env = env or detect_desktop_environment()
+    combined = f"{env.get('desktop', '')} {env.get('desktop_session', '')}".lower()
+    return any(k in combined for k in ("gnome", "ubuntu", "unity")) or _is_process_running("gnome-shell")
 
 
 def _is_process_running(proc_name: str) -> bool:
@@ -111,7 +121,6 @@ def detect_installed_frameworks() -> Dict[str, Dict[str, Any]]:
     """Scans the system for all supported input method frameworks and their status."""
     ibus_bin = shutil.which("ibus") or shutil.which("ibus-daemon")
     fcitx5_bin = shutil.which("fcitx5")
-    fcitx4_bin = shutil.which("fcitx")
     uinput_bin = get_uinput_binary()
     uinput_dev = os.path.exists("/dev/uinput") or os.path.exists("/dev/input/uinput")
     uinput_writable = (
@@ -145,12 +154,6 @@ def detect_installed_frameworks() -> Dict[str, Dict[str, Any]]:
             "binary": fcitx5_bin or "",
             "detail": "Fcitx5 + Lotus Addon" if fcitx5_vn_addon else "Fcitx5 Framework",
         },
-        "fcitx": {
-            "installed": fcitx4_bin is not None,
-            "running": _is_process_running("fcitx") and not _is_process_running("fcitx5"),
-            "binary": fcitx4_bin or "",
-            "detail": "Fcitx4 Legacy Framework",
-        },
         "uinput": {
             "installed": os.path.isfile(uinput_bin) and uinput_dev,
             "running": _is_process_running("lotuskey-uinput"),
@@ -164,7 +167,7 @@ def detect_installed_frameworks() -> Dict[str, Dict[str, Any]]:
 def resolve_effective_framework(preferred: str = "auto") -> str:
     """Determines which IM backend should be active given user preference and desktop session."""
     frameworks = detect_installed_frameworks()
-    if preferred in ("ibus", "fcitx5", "fcitx", "uinput"):
+    if preferred in ("ibus", "fcitx5", "uinput"):
         if frameworks.get(preferred, {}).get("installed", False) or preferred == "uinput":
             return preferred
 
@@ -175,7 +178,7 @@ def resolve_effective_framework(preferred: str = "auto") -> str:
     )
 
     # 1. If GNOME, Unity, Cinnamon, Budgie, MATE -> IBus is native
-    if any(k in desktop_lower for k in ("gnome", "ubuntu", "unity", "cinnamon", "budgie", "mate", "pantheon")):
+    if _is_gnome_desktop(env) or any(k in desktop_lower for k in ("cinnamon", "budgie", "mate", "pantheon")):
         if frameworks["ibus"]["installed"]:
             return "ibus"
 
@@ -194,8 +197,6 @@ def resolve_effective_framework(preferred: str = "auto") -> str:
         return "ibus"
     if frameworks["fcitx5"]["running"] and fcitx5_ready:
         return "fcitx5"
-    if frameworks["fcitx"]["running"]:
-        return "fcitx"
     if frameworks["uinput"]["running"]:
         return "uinput"
 
@@ -204,8 +205,6 @@ def resolve_effective_framework(preferred: str = "auto") -> str:
         return "ibus"
     if fcitx5_ready:
         return "fcitx5"
-    if frameworks["fcitx"]["installed"]:
-        return "fcitx"
     return "uinput"
 
 
@@ -442,26 +441,398 @@ def write_im_environment_profile(framework: str) -> None:
             )
             with open(env_file, "w", encoding="utf-8") as f:
                 f.write(content)
-        elif framework == "fcitx":
-            content = (
-                "# Configured by LotusKey\n"
-                "GTK_IM_MODULE=fcitx\n"
-                "QT_IM_MODULE=fcitx\n"
-                "XMODIFIERS=@im=fcitx\n"
-            )
-            with open(env_file, "w", encoding="utf-8") as f:
-                f.write(content)
         elif framework == "ibus":
-            content = (
-                "# Configured by LotusKey\n"
-                "GTK_IM_MODULE=ibus\n"
-                "QT_IM_MODULE=ibus\n"
-                "XMODIFIERS=@im=ibus\n"
-            )
+            lines = [
+                "# Configured by LotusKey",
+                "GTK_IM_MODULE=ibus",
+                "QT_IM_MODULE=ibus",
+                "XMODIFIERS=@im=ibus",
+            ]
+            comp_dir = os.path.expanduser("~/.local/share/ibus/component")
+            if os.path.isdir(comp_dir):
+                lines.append(f"IBUS_COMPONENT_PATH={comp_dir}:/usr/share/ibus/component")
+            content = "\n".join(lines) + "\n"
             with open(env_file, "w", encoding="utf-8") as f:
                 f.write(content)
         elif os.path.exists(env_file):
             os.remove(env_file)
+    except Exception:
+        pass
+
+
+def _configure_fcitx5_dbus_service_guard(effective_framework: str) -> None:
+    """Prevents D-Bus auto-activation of fcitx5 from hijacking org.freedesktop.IBus when not using Fcitx5."""
+    service_dir = os.path.expanduser("~/.local/share/dbus-1/services")
+    service_file = os.path.join(service_dir, "org.fcitx.Fcitx5.service")
+    changed = False
+    try:
+        if effective_framework != "fcitx5":
+            os.makedirs(service_dir, exist_ok=True)
+            guard_content = (
+                "[D-BUS Service]\n"
+                "Name=org.fcitx.Fcitx5\n"
+                "Exec=/bin/false\n"
+            )
+            existing = ""
+            if os.path.exists(service_file):
+                with open(service_file, "r", encoding="utf-8") as f:
+                    existing = f.read()
+            if existing != guard_content:
+                with open(service_file, "w", encoding="utf-8") as f:
+                    f.write(guard_content)
+                changed = True
+        elif os.path.exists(service_file):
+            with open(service_file, "r", encoding="utf-8") as f:
+                existing = f.read()
+            if "Exec=/bin/false" in existing:
+                os.remove(service_file)
+                changed = True
+
+        if changed and shutil.which("busctl"):
+            subprocess.run(
+                ["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+    except Exception:
+        pass
+
+
+def _read_active_ibus_bus_info() -> Dict[str, Any]:
+    """Reads the newest non-symlink IBus bus file and validates its daemon PID."""
+    bus_dir = os.path.expanduser("~/.config/ibus/bus")
+    if not os.path.isdir(bus_dir):
+        return {"ok": False, "address": "", "pid": 0, "comm": "", "file": ""}
+    env = detect_desktop_environment()
+    pattern = "*-unix-wayland-*" if env["session_type"] == "wayland" else "*-unix-*"
+    files = glob.glob(os.path.join(bus_dir, pattern))
+    if not files and env["session_type"] == "wayland":
+        files = glob.glob(os.path.join(bus_dir, "*-unix-*"))
+    files = sorted(
+        (f for f in files if not os.path.islink(f)),
+        key=lambda p: os.path.getmtime(p),
+        reverse=True,
+    )
+    for fpath in files:
+        try:
+            if os.path.getsize(fpath) <= 64:
+                continue
+            addr = ""
+            pid = 0
+            with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("IBUS_ADDRESS="):
+                        addr = line.split("=", 1)[1].strip()
+                    elif line.startswith("IBUS_DAEMON_PID="):
+                        try:
+                            pid = int(line.split("=", 1)[1].strip())
+                        except ValueError:
+                            pid = 0
+            if not addr or pid <= 0:
+                continue
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                continue
+            comm = ""
+            try:
+                with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="ignore") as cf:
+                    comm = cf.read().strip()
+            except OSError:
+                pass
+            if comm == "ibus-daemon":
+                return {"ok": True, "address": addr, "pid": pid, "comm": comm, "file": fpath}
+            return {"ok": False, "address": addr, "pid": pid, "comm": comm, "file": fpath}
+        except OSError:
+            continue
+    return {"ok": False, "address": "", "pid": 0, "comm": "", "file": ""}
+
+
+def _has_live_ibus_bus_file() -> bool:
+    return bool(_read_active_ibus_bus_info()["ok"])
+
+
+def _get_ibus_engine_binary() -> str:
+    local_eng = os.path.join(BASE_DIR, "bin", "ibus-engine-lotuskey")
+    prefix_eng = os.path.abspath(os.path.join(BASE_DIR, "..", "..", "lib", "lotuskey", "ibus-engine-lotuskey"))
+    sys_eng = "/usr/lib/lotuskey/ibus-engine-lotuskey"
+    for cand in (local_eng, prefix_eng, sys_eng):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return sys_eng
+
+
+def _get_autostart_binary() -> str:
+    candidates = [
+        os.path.join(BASE_DIR, "bin", "lotuskey-autostart"),
+        os.path.abspath(os.path.join(BASE_DIR, "..", "..", "bin", "lotuskey-autostart")),
+        os.path.expanduser("~/.local/bin/lotuskey-autostart"),
+        "/usr/local/bin/lotuskey-autostart",
+        "/usr/bin/lotuskey-autostart",
+    ]
+    for cand in candidates:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which("lotuskey-autostart") or ""
+
+
+def _ensure_ibus_engine_started() -> bool:
+    if not _is_process_running("ibus-engine-lot"):
+        eng_bin = _get_ibus_engine_binary()
+        if os.path.isfile(eng_bin) and os.access(eng_bin, os.X_OK):
+            env_clean = os.environ.copy()
+            env_clean.pop("IBUS_ADDRESS", None)
+            subprocess.Popen([eng_bin, "--ibus"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env_clean)
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                if _is_process_running("ibus-engine-lot"):
+                    break
+                time.sleep(0.05)
+    return _is_process_running("ibus-engine-lot")
+
+
+def _sync_gnome_ibus_engine(target_engine: str) -> None:
+    env = detect_desktop_environment()
+    if _is_gnome_desktop(env) and shutil.which("gsettings"):
+        desired_prefix = f"[('ibus', '{target_engine}')"
+        curr_sources = ""
+        try:
+            res_gs = subprocess.run(
+                ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"],
+                capture_output=True, text=True, timeout=2, check=False,
+            )
+            curr_sources = (res_gs.stdout or "").strip()
+        except Exception:
+            pass
+        if not curr_sources.startswith(desired_prefix):
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.desktop.input-sources", "sources", f"[('ibus', '{target_engine}'), ('xkb', 'us')]"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.desktop.input-sources", "mru-sources", f"[('ibus', '{target_engine}'), ('xkb', 'us')]"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+    if shutil.which("ibus"):
+        try:
+            env_clean = os.environ.copy()
+            env_clean.pop("IBUS_ADDRESS", None)
+            res_eng = subprocess.run(["ibus", "engine"], capture_output=True, text=True, timeout=2, check=False, env=env_clean)
+            if (res_eng.stdout or "").strip() != target_engine:
+                subprocess.run(["ibus", "engine", target_engine], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, env=env_clean)
+        except Exception:
+            pass
+    subprocess.run(["pkill", "-USR1", "-x", "ibus-engine-lot"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def ensure_ibus_daemon_running(force_restart: bool = False) -> bool:
+    """Ensures ibus-daemon is running cleanly with a populated bus socket file."""
+    comp_dir = os.path.expanduser("~/.local/share/ibus/component")
+    has_systemctl = shutil.which("systemctl") is not None
+    if os.path.isdir(comp_dir) and has_systemctl:
+        try:
+            subprocess.run(
+                ["systemctl", "--user", "set-environment", f"IBUS_COMPONENT_PATH={comp_dir}:/usr/share/ibus/component"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+        except Exception:
+            pass
+
+    if force_restart or not _is_process_running("ibus-daemon") or not _has_live_ibus_bus_file():
+        subprocess.run(["pkill", "-x", "ibus-engine-lot"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env = detect_desktop_environment()
+        is_gnome = _is_gnome_desktop(env)
+
+        use_gnome_unit = False
+        if has_systemctl:
+            if is_gnome:
+                use_gnome_unit = True
+            else:
+                try:
+                    res = subprocess.run(
+                        ["systemctl", "--user", "is-enabled", "org.freedesktop.IBus.session.GNOME.service"],
+                        capture_output=True, text=True, timeout=2, check=False,
+                    )
+                    use_gnome_unit = (res.returncode == 0)
+                except Exception:
+                    pass
+
+        if use_gnome_unit:
+            try:
+                subprocess.run(
+                    ["systemctl", "--user", "restart", "org.freedesktop.IBus.session.GNOME.service"],
+                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                )
+            except Exception:
+                pass
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                if _is_process_running("ibus-daemon"):
+                    break
+                time.sleep(0.1)
+
+        if not _is_process_running("ibus-daemon"):
+            ibus_bin = shutil.which("ibus-daemon")
+            if ibus_bin:
+                if is_gnome:
+                    cmd = [ibus_bin, "-d", "-r", "--panel", "disable"]
+                    if env["session_type"] == "x11":
+                        cmd.append("--xim")
+                else:
+                    cmd = [ibus_bin, "-d", "-r", "-x"]
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline:
+                    if _is_process_running("ibus-daemon"):
+                        break
+                    time.sleep(0.1)
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if _has_live_ibus_bus_file():
+                break
+            time.sleep(0.1)
+
+    sync_ibus_wayland_socket()
+    return _is_process_running("ibus-daemon")
+
+
+def check_ibus_health(target_engine: str = "lotuskey") -> Dict[str, Any]:
+    """Checks IBus daemon, socket PID/comm, LotusKey engine process, and `ibus address` CLI."""
+    daemon_running = _is_process_running("ibus-daemon")
+    bus_info = _read_active_ibus_bus_info()
+    bus_socket_ok = bool(bus_info["ok"])
+    engine_process_running = _is_process_running("ibus-engine-lot")
+
+    ibus_cli_ok = False
+    ibus_cli_addr = ""
+    if shutil.which("ibus"):
+        try:
+            env_clean = os.environ.copy()
+            env_clean.pop("IBUS_ADDRESS", None)
+            res = subprocess.run(
+                ["ibus", "address"],
+                capture_output=True, text=True, timeout=2, check=False, env=env_clean,
+            )
+            out = (res.stdout or "").strip()
+            if res.returncode == 0 and out.startswith(("unix:", "tcp:")):
+                ibus_cli_ok = True
+                ibus_cli_addr = out
+        except Exception:
+            pass
+
+    reasons = []
+    if not daemon_running:
+        reasons.append("ibus-daemon not running")
+    if not bus_socket_ok:
+        if bus_info.get("comm") and bus_info["comm"] != "ibus-daemon":
+            reasons.append(f"bus hijacked by {bus_info['comm']}")
+        else:
+            reasons.append("stale/empty IBus bus socket")
+    if not engine_process_running:
+        reasons.append("ibus-engine-lotuskey not running")
+    if not ibus_cli_ok:
+        reasons.append("ibus address unavailable")
+
+    healthy = daemon_running and bus_socket_ok and engine_process_running and ibus_cli_ok
+    return {
+        "healthy": healthy,
+        "daemon_running": daemon_running,
+        "bus_socket_ok": bus_socket_ok,
+        "engine_process_running": engine_process_running,
+        "ibus_cli_ok": ibus_cli_ok,
+        "address": ibus_cli_addr or bus_info.get("address", ""),
+        "target_engine": target_engine,
+        "reason": "; ".join(reasons) if reasons else "OK",
+    }
+
+
+def install_systemd_resilience_units(effective_framework: str = "ibus") -> None:
+    """Installs systemd user drop-in for IBus auto-restart and the lotuskey-watchdog user service."""
+    if not shutil.which("systemctl"):
+        return
+    try:
+        systemd_user_dir = os.path.expanduser("~/.config/systemd/user")
+        dropin_dir = os.path.join(systemd_user_dir, "org.freedesktop.IBus.session.GNOME.service.d")
+        dropin_file = os.path.join(dropin_dir, "lotuskey-resilience.conf")
+        watchdog_file = os.path.join(systemd_user_dir, "lotuskey-watchdog.service")
+
+        changed = False
+        if effective_framework == "ibus":
+            os.makedirs(dropin_dir, exist_ok=True)
+            dropin_content = (
+                "[Unit]\n"
+                "StartLimitIntervalSec=0\n\n"
+                "[Service]\n"
+                "Restart=always\n"
+                "RestartSec=2\n"
+            )
+            existing = ""
+            if os.path.exists(dropin_file):
+                with open(dropin_file, "r", encoding="utf-8") as f:
+                    existing = f.read()
+            if existing != dropin_content:
+                with open(dropin_file, "w", encoding="utf-8") as f:
+                    f.write(dropin_content)
+                changed = True
+        elif os.path.exists(dropin_file):
+            os.remove(dropin_file)
+            changed = True
+
+        autostart_bin = _get_autostart_binary()
+        if autostart_bin:
+            os.makedirs(systemd_user_dir, exist_ok=True)
+            watchdog_content = (
+                "[Unit]\n"
+                "Description=LotusKey Input Method Watchdog & Self-Heal Service\n"
+                "After=graphical-session.target\n"
+                "PartOf=graphical-session.target\n\n"
+                "[Service]\n"
+                "Type=simple\n"
+                f"ExecStart={autostart_bin} --watchdog\n"
+                "Restart=always\n"
+                "RestartSec=3\n\n"
+                "[Install]\n"
+                "WantedBy=graphical-session.target\n"
+            )
+            existing_wd = ""
+            if os.path.exists(watchdog_file):
+                with open(watchdog_file, "r", encoding="utf-8") as f:
+                    existing_wd = f.read()
+            if existing_wd != watchdog_content:
+                with open(watchdog_file, "w", encoding="utf-8") as f:
+                    f.write(watchdog_content)
+                changed = True
+
+            if changed:
+                subprocess.run(
+                    ["systemctl", "--user", "daemon-reload"],
+                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                )
+
+            res_en = subprocess.run(
+                ["systemctl", "--user", "is-enabled", "lotuskey-watchdog.service"],
+                capture_output=True, text=True, check=False, timeout=2,
+            )
+            res_act = subprocess.run(
+                ["systemctl", "--user", "is-active", "lotuskey-watchdog.service"],
+                capture_output=True, text=True, check=False, timeout=2,
+            )
+            if os.environ.get("LOTUSKEY_WATCHDOG_ACTIVE") != "1":
+                if res_en.returncode != 0 or res_act.returncode != 0:
+                    subprocess.run(
+                        ["systemctl", "--user", "enable", "--now", "lotuskey-watchdog.service"],
+                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                    )
+                elif changed:
+                    subprocess.run(
+                        ["systemctl", "--user", "restart", "lotuskey-watchdog.service"],
+                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                    )
+        elif changed:
+            subprocess.run(
+                ["systemctl", "--user", "daemon-reload"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+            )
     except Exception:
         pass
 
@@ -475,7 +846,7 @@ def switch_system_im_framework(framework: str) -> None:
     - Universal Wayland/Systemd: ~/.config/environment.d/90-lotuskey-im.conf
     """
     write_im_environment_profile(framework)
-    if framework not in ("ibus", "fcitx5", "fcitx"):
+    if framework not in ("ibus", "fcitx5"):
         return
 
     # 1. Debian / Ubuntu / Mint (im-config)
@@ -512,7 +883,7 @@ def switch_system_im_framework(framework: str) -> None:
 def apply_framework_config(cfg: Dict[str, Any], macros: List[Dict[str, str]] = None, switch_daemon: bool = False) -> str:
     """
     Synchronizes LotusKey configuration across all Linux IM backends and activates the selected framework.
-    Returns the effective framework name ('ibus', 'fcitx5', 'fcitx', or 'uinput').
+    Returns the effective framework name ('ibus', 'fcitx5', or 'uinput').
     """
     preferred = cfg.get("im_framework", "auto")
     effective = resolve_effective_framework(preferred)
@@ -527,68 +898,30 @@ def apply_framework_config(cfg: Dict[str, Any], macros: List[Dict[str, str]] = N
     else:
         write_im_environment_profile(effective)
 
+    _configure_fcitx5_dbus_service_guard(effective)
+
     if effective == "ibus":
         # Stop uinput daemon or fcitx5 ibusfrontend if running so org.freedesktop.IBus isn't hijacked
         if frameworks["uinput"]["running"]:
             subprocess.run(["pkill", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if frameworks["fcitx5"]["running"]:
+        fcitx5_was_running = bool(frameworks["fcitx5"]["running"])
+        if fcitx5_was_running:
             subprocess.run(["pkill", "-x", "fcitx5"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline and _is_process_running("fcitx5"):
+                time.sleep(0.05)
 
-        sync_ibus_wayland_socket()
-        if not _is_process_running("ibus-engine-lot"):
-            local_eng = os.path.join(BASE_DIR, "bin", "ibus-engine-lotuskey")
-            prefix_eng = os.path.abspath(os.path.join(BASE_DIR, "..", "..", "lib", "lotuskey", "ibus-engine-lotuskey"))
-            sys_eng = "/usr/lib/lotuskey/ibus-engine-lotuskey"
-            eng_bin = (
-                local_eng if (os.path.isfile(local_eng) and os.access(local_eng, os.X_OK))
-                else (prefix_eng if (os.path.isfile(prefix_eng) and os.access(prefix_eng, os.X_OK)) else sys_eng)
-            )
-            if os.path.isfile(eng_bin) and os.access(eng_bin, os.X_OK):
-                subprocess.Popen([eng_bin, "--ibus"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ensure_ibus_daemon_running(force_restart=fcitx5_was_running)
+        _ensure_ibus_engine_started()
 
         target_engine = "lotuskey-vni" if cfg.get("input_method") == 1 else "lotuskey"
-        env = detect_desktop_environment()
-        if "gnome" in env["desktop"].lower() or "ubuntu" in env["desktop"].lower():
-            if shutil.which("gsettings"):
-                desired_prefix = f"[('ibus', '{target_engine}')"
-                curr_sources = ""
-                try:
-                    res_gs = subprocess.run(
-                        ["gsettings", "get", "org.gnome.desktop.input-sources", "sources"],
-                        capture_output=True, text=True, timeout=2, check=False,
-                    )
-                    curr_sources = (res_gs.stdout or "").strip()
-                except Exception:
-                    pass
-                if not curr_sources.startswith(desired_prefix):
-                    subprocess.run(
-                        ["gsettings", "set", "org.gnome.desktop.input-sources", "sources", f"[('ibus', '{target_engine}'), ('xkb', 'us')]"],
-                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
-                    subprocess.run(
-                        ["gsettings", "set", "org.gnome.desktop.input-sources", "mru-sources", f"[('ibus', '{target_engine}'), ('xkb', 'us')]"],
-                        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
-        if shutil.which("ibus"):
-            try:
-                res_eng = subprocess.run(["ibus", "engine"], capture_output=True, text=True, timeout=2, check=False)
-                if (res_eng.stdout or "").strip() != target_engine:
-                    subprocess.run(["ibus", "engine", target_engine], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-            except Exception:
-                pass
-        subprocess.run(["pkill", "-USR1", "-x", "ibus-engine-lot"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _sync_gnome_ibus_engine(target_engine)
 
     elif effective == "fcitx5":
         if frameworks["uinput"]["running"]:
             subprocess.run(["pkill", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if switch_daemon and not frameworks["fcitx5"]["running"] and shutil.which("fcitx5"):
             subprocess.Popen(["fcitx5", "-r", "-d"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    elif effective == "fcitx":
-        if frameworks["uinput"]["running"]:
-            subprocess.run(["pkill", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if switch_daemon and not frameworks["fcitx"]["running"] and shutil.which("fcitx"):
-            subprocess.Popen(["fcitx", "-r", "-d"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     elif effective == "uinput":
         uinput_bin = get_uinput_binary()
@@ -597,4 +930,224 @@ def apply_framework_config(cfg: Dict[str, Any], macros: List[Dict[str, str]] = N
         elif switch_daemon and os.path.isfile(uinput_bin) and os.access(uinput_bin, os.X_OK):
             subprocess.Popen([uinput_bin, "--daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    install_systemd_resilience_units(effective)
     return effective
+
+
+def _activate_uinput_fallback(frameworks: Dict[str, Dict[str, Any]], reason: str) -> Dict[str, Any]:
+    uinput_info = frameworks.get("uinput", {})
+    if not (uinput_info.get("installed") and uinput_info.get("writable")):
+        return {}
+    uinput_bin = uinput_info.get("binary") or get_uinput_binary()
+    if _is_process_running("lotuskey-uinput"):
+        subprocess.run(["pkill", "-USR1", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif os.path.isfile(uinput_bin) and os.access(uinput_bin, os.X_OK):
+        subprocess.Popen([uinput_bin, "--daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            if _is_process_running("lotuskey-uinput"):
+                break
+            time.sleep(0.05)
+    if _is_process_running("lotuskey-uinput"):
+        return {
+            "status": "fallback",
+            "backend": "uinput",
+            "healed": True,
+            "fallback": True,
+            "detail": f"{reason}; activated uinput fallback",
+        }
+    return {}
+
+
+def _activate_fcitx5_fallback(
+    cfg: Dict[str, Any],
+    macros: List[Dict[str, str]],
+    frameworks: Dict[str, Dict[str, Any]],
+    reason: str,
+) -> Dict[str, Any]:
+    fcitx5_info = frameworks.get("fcitx5", {})
+    if not (fcitx5_info.get("installed") and fcitx5_info.get("has_lotus_addon")):
+        return {}
+    _configure_fcitx5_dbus_service_guard("fcitx5")
+    sync_fcitx5_config(cfg, macros)
+    if not _is_process_running("fcitx5") and shutil.which("fcitx5"):
+        subprocess.Popen(["fcitx5", "-r", "-d"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            if _is_process_running("fcitx5"):
+                break
+            time.sleep(0.05)
+    if _is_process_running("fcitx5"):
+        return {
+            "status": "fallback",
+            "backend": "fcitx5",
+            "healed": True,
+            "fallback": True,
+            "detail": f"{reason}; activated fcitx5 fallback",
+        }
+    return {}
+
+
+def _activate_ibus_fallback(
+    cfg: Dict[str, Any],
+    frameworks: Dict[str, Dict[str, Any]],
+    reason: str,
+) -> Dict[str, Any]:
+    if not frameworks.get("ibus", {}).get("installed"):
+        return {}
+    target_engine = "lotuskey-vni" if cfg.get("input_method") == 1 else "lotuskey"
+    _configure_fcitx5_dbus_service_guard("ibus")
+    ensure_ibus_daemon_running(force_restart=False)
+    _ensure_ibus_engine_started()
+    _sync_gnome_ibus_engine(target_engine)
+    h = check_ibus_health(target_engine)
+    if h["healthy"] or (h["daemon_running"] and h["bus_socket_ok"] and h["engine_process_running"]):
+        return {
+            "status": "fallback",
+            "backend": "ibus",
+            "healed": True,
+            "fallback": True,
+            "detail": f"{reason}; activated ibus fallback",
+        }
+    return {}
+
+
+def check_and_heal_lotuskey(
+    cfg: Dict[str, Any] = None,
+    macros: List[Dict[str, str]] = None,
+    allow_fallback: bool = True,
+) -> Dict[str, Any]:
+    """Checks the active LotusKey backend, auto-restarts if unhealthy, and falls back if needed."""
+    if cfg is None or macros is None:
+        from config.config_manager import load_config, load_macros
+        if cfg is None:
+            cfg = load_config()
+        if macros is None:
+            macros = load_macros()
+
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    lock_path = f"/tmp/lotuskey-heal-{uid}.lock"
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            pass
+
+    try:
+        preferred = cfg.get("im_framework", "auto")
+        effective = resolve_effective_framework(preferred)
+
+        if effective == "ibus":
+            target_engine = "lotuskey-vni" if cfg.get("input_method") == 1 else "lotuskey"
+            health = check_ibus_health(target_engine)
+            if health["healthy"]:
+                if _is_process_running("lotuskey-uinput"):
+                    subprocess.run(["pkill", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {
+                    "status": "healthy",
+                    "backend": "ibus",
+                    "healed": False,
+                    "fallback": False,
+                    "detail": "OK",
+                }
+
+            # Stage 1: Auto-Restart / Self-Heal IBus
+            _configure_fcitx5_dbus_service_guard("ibus")
+            if _is_process_running("fcitx5"):
+                subprocess.run(["pkill", "-x", "fcitx5"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 1.5
+                while time.monotonic() < deadline and _is_process_running("fcitx5"):
+                    time.sleep(0.05)
+
+            ensure_ibus_daemon_running(
+                force_restart=(not health["daemon_running"] or not health["bus_socket_ok"])
+            )
+            _ensure_ibus_engine_started()
+            _sync_gnome_ibus_engine(target_engine)
+
+            health2 = check_ibus_health(target_engine)
+            if health2["healthy"] or (
+                health2["daemon_running"] and health2["bus_socket_ok"] and health2["engine_process_running"]
+            ):
+                if _is_process_running("lotuskey-uinput"):
+                    subprocess.run(["pkill", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {
+                    "status": "healed",
+                    "backend": "ibus",
+                    "healed": True,
+                    "fallback": False,
+                    "detail": f"Recovered IBus ({health['reason']})",
+                }
+
+            # Stage 2: Automatic Fallback
+            if allow_fallback:
+                frameworks = detect_installed_frameworks()
+                fb = _activate_uinput_fallback(frameworks, f"IBus failed ({health['reason']})")
+                if fb:
+                    return fb
+                fb = _activate_fcitx5_fallback(cfg, macros, frameworks, f"IBus failed ({health['reason']})")
+                if fb:
+                    return fb
+
+            return {
+                "status": "failed",
+                "backend": "ibus",
+                "healed": False,
+                "fallback": False,
+                "detail": f"IBus recovery failed ({health2['reason']})",
+            }
+
+        if effective == "fcitx5":
+            if _is_process_running("fcitx5"):
+                if _is_process_running("lotuskey-uinput"):
+                    subprocess.run(["pkill", "-x", "lotuskey-uinput"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {"status": "healthy", "backend": "fcitx5", "healed": False, "fallback": False, "detail": "OK"}
+            _configure_fcitx5_dbus_service_guard("fcitx5")
+            sync_fcitx5_config(cfg, macros)
+            if shutil.which("fcitx5"):
+                subprocess.Popen(["fcitx5", "-r", "-d"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 1.5
+                while time.monotonic() < deadline and not _is_process_running("fcitx5"):
+                    time.sleep(0.05)
+            if _is_process_running("fcitx5"):
+                return {"status": "healed", "backend": "fcitx5", "healed": True, "fallback": False, "detail": "Restarted Fcitx5"}
+            if allow_fallback:
+                frameworks = detect_installed_frameworks()
+                fb = _activate_uinput_fallback(frameworks, "Fcitx5 failed")
+                if fb:
+                    return fb
+                fb = _activate_ibus_fallback(cfg, frameworks, "Fcitx5 failed")
+                if fb:
+                    return fb
+            return {"status": "failed", "backend": "fcitx5", "healed": False, "fallback": False, "detail": "Fcitx5 failed to start"}
+
+        if effective == "uinput":
+            if _is_process_running("lotuskey-uinput"):
+                return {"status": "healthy", "backend": "uinput", "healed": False, "fallback": False, "detail": "OK"}
+            uinput_bin = get_uinput_binary()
+            if os.path.isfile(uinput_bin) and os.access(uinput_bin, os.X_OK):
+                subprocess.Popen([uinput_bin, "--daemon"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline and not _is_process_running("lotuskey-uinput"):
+                    time.sleep(0.05)
+            if _is_process_running("lotuskey-uinput"):
+                return {"status": "healed", "backend": "uinput", "healed": True, "fallback": False, "detail": "Restarted UInput daemon"}
+            if allow_fallback:
+                frameworks = detect_installed_frameworks()
+                fb = _activate_ibus_fallback(cfg, frameworks, "UInput failed")
+                if fb:
+                    return fb
+                fb = _activate_fcitx5_fallback(cfg, macros, frameworks, "UInput failed")
+                if fb:
+                    return fb
+            return {"status": "failed", "backend": "uinput", "healed": False, "fallback": False, "detail": "UInput failed to start"}
+    finally:
+        if lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            except OSError:
+                pass
