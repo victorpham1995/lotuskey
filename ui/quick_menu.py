@@ -11,9 +11,11 @@ Styled with Anti-Slop Neutral Design System (config/theme_manager.py):
     C (Converter), S (Settings), Esc (Close).
 """
 
+import copy
 import os
 import subprocess
 import sys
+import threading
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
@@ -475,7 +477,12 @@ class QuickMenuDialog(Gtk.Window):
         if extra_arg:
             cmd.append(extra_arg)
         try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         except Exception:
             pass
         self.close()
@@ -584,7 +591,12 @@ class QuickMenuDialog(Gtk.Window):
 
     def _save(self, switch_daemon: bool = False):
         save_config(self.cfg)
-        apply_framework_config(self.cfg, switch_daemon=switch_daemon)
+        cfg_snap = copy.deepcopy(self.cfg)
+
+        def _sync_worker():
+            apply_framework_config(cfg_snap, switch_daemon=switch_daemon)
+
+        threading.Thread(target=_sync_worker, daemon=True).start()
         if self.on_config_changed:
             self.on_config_changed(self.cfg)
 

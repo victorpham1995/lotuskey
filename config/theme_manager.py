@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from typing import Any, Dict, Optional, Tuple, Union
 
 LOTUS_BRAND_HEX = "#D81B60"
@@ -406,14 +407,30 @@ def _read_portal_via_gdbus(timeout_sec: float = 0.45) -> Dict[str, Any]:
     return result
 
 
-def read_portal_appearance(timeout_sec: float = 0.45) -> Dict[str, Any]:
-    """Query xdg-desktop-portal org.freedesktop.appearance safely with timeout."""
+_PORTAL_CACHE: Dict[str, Any] = {"ts": 0.0, "val": None}
+_PORTAL_CACHE_TTL_SEC = 5.0
+
+
+def invalidate_portal_cache() -> None:
+    _PORTAL_CACHE["ts"] = 0.0
+    _PORTAL_CACHE["val"] = None
+
+
+def read_portal_appearance(timeout_sec: float = 0.25) -> Dict[str, Any]:
+    """Query xdg-desktop-portal org.freedesktop.appearance safely with short TTL cache & timeout."""
     if os.name == "nt":
         return {"color_scheme": None, "accent_hex": None}
+    now = time.monotonic()
+    cached = _PORTAL_CACHE.get("val")
+    if cached is not None and (now - float(_PORTAL_CACHE.get("ts", 0.0))) < _PORTAL_CACHE_TTL_SEC:
+        return dict(cached)
+
     res = _read_portal_via_gio(timeout_sec=timeout_sec)
-    if res["color_scheme"] is not None or res["accent_hex"] is not None:
-        return res
-    return _read_portal_via_gdbus(timeout_sec=timeout_sec)
+    if res["color_scheme"] is None and res["accent_hex"] is None:
+        res = _read_portal_via_gdbus(timeout_sec=timeout_sec)
+    _PORTAL_CACHE["ts"] = now
+    _PORTAL_CACHE["val"] = dict(res)
+    return res
 
 
 def _parse_css_color(expr: str) -> Optional[str]:

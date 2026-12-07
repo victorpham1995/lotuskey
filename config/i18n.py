@@ -107,6 +107,21 @@ STRINGS: Dict[str, Dict[str, str]] = {
 
         # Setup Panel - Tab 2: Shortcuts (Gõ tắt)
         "opt_macro_enable": "Bật gõ tắt",
+        "lbl_macro_trigger_mode": "Cách kích hoạt:",
+        "macro_mode_auto": "Tự động",
+        "macro_mode_hotkey": "Phím tắt",
+        "lbl_macro_trigger_key": "Phím kích hoạt:",
+        "macro_key_change": "Bấm để đổi",
+        "macro_key_recording": "Nhấn phím hoặc tổ hợp... (Esc hủy)",
+        "btn_macro_key_reset": "Đặt lại",
+        "lbl_macro_key_presets": "Gợi ý nhanh:",
+        "hint_macro_auto": "Tự bung khi gõ Space, Enter, Tab hoặc dấu câu.",
+        "hint_macro_hotkey": "Chỉ bung khi khớp từ; không khớp sẽ giữ nguyên phím.",
+        "err_hotkey_plain_alnum": "Không dùng phím chữ/số đơn lẻ; hãy kết hợp thêm Ctrl hoặc Alt.",
+        "err_hotkey_edit_nav": "Không dùng phím soạn thảo/điều hướng làm phím kích hoạt.",
+        "err_hotkey_os_reserved": "Không dùng phím tắt hệ điều hành (Win, Alt + Tab, Alt + F4).",
+        "err_hotkey_invalid": "Phím này không hợp lệ; hãy chọn phím khác hoặc thêm Ctrl/Alt.",
+        "warn_hotkey_overlap": "Lưu ý: Tổ hợp này có thể trùng phím tắt hệ thống hoặc đổi Việt/Anh.",
         "opt_macro_cap": "Tự động viết hoa theo từ gõ tắt",
         "opt_macro_off": "Gõ tắt cả khi tắt tiếng Việt",
         "btn_macro_rules": "Tùy chọn gõ tắt",
@@ -183,6 +198,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "conv_status_ready": "Sẵn sàng chuyển đổi qua lại giữa các bảng mã tiếng Việt.",
         "conv_status_done": "Đã chuyển {n} ký tự sang {dst}.",
         "conv_status_empty": "Bảng tạm hiện đang trống.",
+        "conv_status_write_err": "Không ghi được vào bảng tạm. Thử lại sau.",
 
         # Notifications
         "notify_saved_body": "Đã lưu cài đặt.\nKiểu gõ: {im} | Phím chuyển: {tg}",
@@ -373,6 +389,21 @@ STRINGS: Dict[str, Dict[str, str]] = {
 
         # Setup Panel - Tab 2: Shortcuts
         "opt_macro_enable": "Enable shortcuts",
+        "lbl_macro_trigger_mode": "Trigger mode:",
+        "macro_mode_auto": "Automatic",
+        "macro_mode_hotkey": "Hotkey",
+        "lbl_macro_trigger_key": "Trigger key:",
+        "macro_key_change": "Click to set",
+        "macro_key_recording": "Press key or combo... (Esc cancel)",
+        "btn_macro_key_reset": "Reset",
+        "lbl_macro_key_presets": "Quick presets:",
+        "hint_macro_auto": "Expands automatically on Space, Enter, Tab, or punctuation.",
+        "hint_macro_hotkey": "Expands only on match; passes through otherwise.",
+        "err_hotkey_plain_alnum": "Plain letters/digits are blocked; add Ctrl or Alt.",
+        "err_hotkey_edit_nav": "Editing and navigation keys cannot be used.",
+        "err_hotkey_os_reserved": "OS-reserved shortcuts (Win, Alt + Tab, Alt + F4) are blocked.",
+        "err_hotkey_invalid": "Unsupported key; choose another key or add Ctrl/Alt.",
+        "warn_hotkey_overlap": "Note: This shortcut may overlap with system or VI/EN toggle keys.",
         "opt_macro_cap": "Match uppercase / lowercase",
         "opt_macro_off": "Allow shortcuts when Vietnamese is off",
         "btn_macro_rules": "Shortcut options",
@@ -449,6 +480,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "conv_status_ready": "Ready to convert between Vietnamese charsets.",
         "conv_status_done": "Converted {n} characters to {dst}.",
         "conv_status_empty": "Clipboard is empty.",
+        "conv_status_write_err": "Could not write to clipboard. Try again.",
 
         # Notifications
         "notify_saved_body": "Settings saved.\nMethod: {im} | Shortcut: {tg}",

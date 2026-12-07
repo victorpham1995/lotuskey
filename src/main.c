@@ -12,6 +12,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <limits.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -52,6 +54,7 @@ struct _IBusLotusEngine {
     gboolean quick_telex;
     gboolean relaxed_coda;
     gboolean preedit_underline;
+    gboolean sound_enabled;
     gboolean is_password_field;
     gboolean replayed_after_backspace;
     gboolean grave_menu_enabled;
@@ -60,6 +63,9 @@ struct _IBusLotusEngine {
     gboolean macro_enabled;
     gboolean macro_in_off_mode;
     gboolean auto_capitalize_macro;
+    gint macro_trigger_mode;
+    gchar *macro_trigger_key;
+    LotusMacroHotkey macro_trigger_hotkey;
     gboolean per_app_remember;
     gboolean auto_disable_url_bar;
     gboolean compact_mode;
@@ -67,14 +73,14 @@ struct _IBusLotusEngine {
     gchar *output_mode;
     gchar *im_framework;
     gchar *ui_lang;
-    gchar *icon_style;      /* "flag", "monogram", "badge", "lotus", "symbolic" */
+    gchar *icon_style;      /* "flag", "monogram", "badge", "lotus", "symbolic", "shield" */
     gchar *flag_variant;    /* "us", "uk", "e" */
     gchar *restore_key;     /* "esc", "shift_backspace", "none" */
     gchar *theme;           /* "auto", "dark", "light" */
     gint charset;
     gint toggle_mode;
     guint client_caps;
-    gchar prev_surrounding[512];
+    gchar prev_surrounding[1024];
     gchar raw_typed[512];
     size_t raw_typed_len;
     gchar last_bracket_key;
@@ -83,6 +89,10 @@ struct _IBusLotusEngine {
     gboolean other_key_in_chord;
     guint grave_timer_id;
     time_t config_mtime;
+    struct timespec config_mtim;
+    off_t config_size;
+    ino_t config_ino;
+    gboolean config_loaded_once;
     IBusPropList *prop_list;
     IBusProperty *status_prop;
 };
@@ -100,7 +110,9 @@ static GFileMonitor *g_config_monitor = NULL;
 static GFileMonitor *g_macro_monitor = NULL;
 static LotusMacroTable g_macro_table = { .count = 0 };
 static guint32 g_notify_replace_id = 0;
+static GDBusConnection *g_sni_conn = NULL;
 
+static void ibus_lotus_load_user_config_ex(IBusLotusEngine *vl_engine, gboolean force_reload);
 static void ibus_lotus_load_user_config(IBusLotusEngine *vl_engine);
 static void ibus_lotus_build_prop_list(IBusLotusEngine *vl_engine);
 static void ibus_lotus_spawn_tool(const char *tool_name);
@@ -128,7 +140,7 @@ static void ibus_lotus_reload_all_engines(void) {
     ibus_lotus_reload_macros();
     for (GList *l = active_engines; l != NULL; l = l->next) {
         IBusLotusEngine *vl = (IBusLotusEngine *)l->data;
-        ibus_lotus_load_user_config(vl);
+        ibus_lotus_load_user_config_ex(vl, TRUE);
         ibus_lotus_build_prop_list(vl);
         ibus_engine_register_properties((IBusEngine *)vl, vl->prop_list);
         if (vl->status_prop) {
@@ -150,15 +162,14 @@ static void on_config_file_changed(GFileMonitor *monitor, GFile *file, GFile *ot
     (void)file;
     (void)other_file;
     (void)user_data;
-    if (event_type == G_FILE_MONITOR_EVENT_CHANGED ||
-        event_type == G_FILE_MONITOR_EVENT_CREATED ||
+    if (event_type == G_FILE_MONITOR_EVENT_CREATED ||
         event_type == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT) {
         ibus_lotus_reload_all_engines();
     }
 }
 
 static void ibus_lotus_send_notification(const char *summary, const char *body, const char *icon) {
-    GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    GDBusConnection *conn = g_sni_conn ? g_sni_conn : g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
     if (!conn) return;
 
     GVariantBuilder actions_builder;
@@ -192,7 +203,9 @@ static void ibus_lotus_send_notification(const char *summary, const char *body, 
         NULL,
         NULL
     );
-    g_object_unref(conn);
+    if (conn != g_sni_conn) {
+        g_object_unref(conn);
+    }
 }
 
 static void ibus_lotus_clear_preedit(IBusEngine *engine) {
@@ -271,7 +284,7 @@ static void ibus_lotus_sync_direct_output(IBusLotusEngine *vl_engine, const char
     snprintf(vl_engine->prev_surrounding, sizeof(vl_engine->prev_surrounding), "%s", converted);
 }
 
-static void ibus_lotus_commit_composing(IBusLotusEngine *vl_engine, const char *trailing_ascii) {
+static void ibus_lotus_commit_composing_ex(IBusLotusEngine *vl_engine, const char *trailing_ascii, gboolean allow_macro) {
     IBusEngine *engine = (IBusEngine *)vl_engine;
     char word_utf8[1024];
     word_utf8[0] = '\0';
@@ -280,8 +293,11 @@ static void ibus_lotus_commit_composing(IBusLotusEngine *vl_engine, const char *
         const char *raw_before = (vl_engine->raw_typed_len > 0)
             ? vl_engine->raw_typed
             : lotuskey_get_raw_text(vl_engine->session);
+        const char *comp_before = lotuskey_get_composing_text(vl_engine->session);
         char raw_copy[512];
+        char comp_copy[1024];
         snprintf(raw_copy, sizeof(raw_copy), "%s", raw_before ? raw_before : "");
+        snprintf(comp_copy, sizeof(comp_copy), "%s", comp_before ? comp_before : "");
 
         if (trailing_ascii && trailing_ascii[0] != '\0' && trailing_ascii[1] == '\0') {
             uint32_t cp = (uint32_t)(unsigned char)trailing_ascii[0];
@@ -292,18 +308,23 @@ static void ibus_lotus_commit_composing(IBusLotusEngine *vl_engine, const char *
         const char *committed = lotuskey_get_last_text(vl_engine->session);
         if (committed && committed[0] != '\0') {
             snprintf(word_utf8, sizeof(word_utf8), "%s", committed);
+        } else if (comp_copy[0] != '\0') {
+            snprintf(word_utf8, sizeof(word_utf8), "%s", comp_copy);
         }
 
-        /* Check Macro Table expansion (Gõ tắt) */
-        char expanded[512];
-        if (lotus_rules_macro_expand_word(&g_macro_table,
-                                          vl_engine->macro_enabled ? true : false,
-                                          vl_engine->auto_capitalize_macro ? true : false,
-                                          word_utf8,
-                                          raw_copy,
-                                          expanded,
-                                          sizeof(expanded))) {
-            snprintf(word_utf8, sizeof(word_utf8), "%s", expanded);
+        /* Check Macro Table expansion on explicit delimiter commits (Space/Enter/Tab/punctuation) */
+        if (vl_engine->macro_trigger_mode == LOTUS_MACRO_TRIGGER_AUTO &&
+            (allow_macro || (trailing_ascii && trailing_ascii[0] != '\0'))) {
+            char expanded[512];
+            if (lotus_rules_macro_expand_word(&g_macro_table,
+                                              vl_engine->macro_enabled ? true : false,
+                                              vl_engine->auto_capitalize_macro ? true : false,
+                                              word_utf8,
+                                              raw_copy,
+                                              expanded,
+                                              sizeof(expanded))) {
+                snprintf(word_utf8, sizeof(word_utf8), "%s", expanded);
+            }
         }
     }
 
@@ -336,6 +357,10 @@ static void ibus_lotus_commit_composing(IBusLotusEngine *vl_engine, const char *
     }
 
     ibus_lotus_engine_reset_internal(vl_engine);
+}
+
+static void ibus_lotus_commit_composing(IBusLotusEngine *vl_engine, const char *trailing_ascii) {
+    ibus_lotus_commit_composing_ex(vl_engine, trailing_ascii, FALSE);
 }
 
 static void ibus_lotus_update_preedit(IBusLotusEngine *vl_engine) {
@@ -374,8 +399,8 @@ static void ibus_lotus_update_preedit(IBusLotusEngine *vl_engine) {
     ibus_lotus_clear_preedit(engine);
 }
 
-static void ibus_lotus_load_user_config(IBusLotusEngine *vl_engine) {
-    if (!vl_engine->session) {
+static void ibus_lotus_load_user_config_ex(IBusLotusEngine *vl_engine, gboolean force_reload) {
+    if (!vl_engine || !vl_engine->session) {
         return;
     }
     gchar *dir_path = ibus_lotus_get_config_dir();
@@ -387,7 +412,19 @@ static void ibus_lotus_load_user_config(IBusLotusEngine *vl_engine) {
 
     struct stat st;
     if (stat(path, &st) == 0) {
+        if (!force_reload && vl_engine->config_loaded_once &&
+            st.st_mtim.tv_sec == vl_engine->config_mtim.tv_sec &&
+            st.st_mtim.tv_nsec == vl_engine->config_mtim.tv_nsec &&
+            st.st_size == vl_engine->config_size &&
+            st.st_ino == vl_engine->config_ino) {
+            g_free(path);
+            return;
+        }
         vl_engine->config_mtime = st.st_mtime;
+        vl_engine->config_mtim = st.st_mtim;
+        vl_engine->config_size = st.st_size;
+        vl_engine->config_ino = st.st_ino;
+        vl_engine->config_loaded_once = TRUE;
     }
 
     FILE *fp = fopen(path, "r");
@@ -396,109 +433,124 @@ static void ibus_lotus_load_user_config(IBusLotusEngine *vl_engine) {
         return;
     }
 
-    char line[256];
+    char line[512];
     gboolean has_input_method_override = FALSE;
     gint config_im = LOTUS_IM_TELEX;
 
     while (fgets(line, sizeof(line), fp)) {
-        if (strncmp(line, "ENABLED=", 8) == 0) {
-            vl_engine->enabled = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "INPUT_METHOD=", 13) == 0) {
+        size_t llen = strlen(line);
+        if (llen == sizeof(line) - 1u && line[llen - 1u] != '\n') {
+            int ch_drain;
+            while ((ch_drain = fgetc(fp)) != EOF && ch_drain != '\n') {}
+        }
+        char key[64];
+        char val[384];
+        if (!lotus_env_parse_kv_line(line, key, sizeof(key), val, sizeof(val))) {
+            continue;
+        }
+        if (strcmp(key, "ENABLED") == 0) {
+            vl_engine->enabled = lotus_env_parse_bool(val, vl_engine->enabled);
+        } else if (strcmp(key, "INPUT_METHOD") == 0) {
             has_input_method_override = TRUE;
-            config_im = lotus_parse_input_method_mode(line + 13);
-        } else if (strncmp(line, "GRAMMAR_PROFILE=", 16) == 0) {
-            vl_engine->sen_flex = (strstr(line, "classic") == NULL);
-        } else if (strncmp(line, "SMART_BILINGUAL=", 16) == 0) {
-            vl_engine->smart_bilingual = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "MODERN_ORTHOGRAPHY=", 19) == 0) {
-            vl_engine->modern_orthography = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "QUICK_TELEX=", 12) == 0) {
-            vl_engine->quick_telex = (strstr(line, "true") != NULL || strstr(line, "1") != NULL);
-        } else if (strncmp(line, "PREEDIT_UNDERLINE=", 18) == 0) {
-            vl_engine->preedit_underline = (strstr(line, "true") != NULL || strstr(line, "1") != NULL);
-        } else if (strncmp(line, "MODE_MENU_KEY=", 14) == 0) {
-            vl_engine->grave_menu_enabled = (strstr(line, "grave") != NULL);
-        } else if (strncmp(line, "TOGGLE_KEY=", 11) == 0) {
-            if (strstr(line, "Both") || strstr(line, "both")) {
+            config_im = lotus_parse_input_method_mode(val);
+        } else if (strcmp(key, "GRAMMAR_PROFILE") == 0) {
+            vl_engine->sen_flex = (g_ascii_strcasecmp(val, "classic") != 0);
+        } else if (strcmp(key, "SMART_BILINGUAL") == 0) {
+            vl_engine->smart_bilingual = lotus_env_parse_bool(val, vl_engine->smart_bilingual);
+        } else if (strcmp(key, "MODERN_ORTHOGRAPHY") == 0) {
+            vl_engine->modern_orthography = lotus_env_parse_bool(val, vl_engine->modern_orthography);
+        } else if (strcmp(key, "QUICK_TELEX") == 0) {
+            vl_engine->quick_telex = lotus_env_parse_bool(val, FALSE);
+        } else if (strcmp(key, "PREEDIT_UNDERLINE") == 0) {
+            vl_engine->preedit_underline = lotus_env_parse_bool(val, FALSE);
+        } else if (strcmp(key, "SOUND_ENABLED") == 0) {
+            vl_engine->sound_enabled = lotus_env_parse_bool(val, FALSE);
+        } else if (strcmp(key, "MODE_MENU_KEY") == 0) {
+            vl_engine->grave_menu_enabled = (strstr(val, "grave") != NULL);
+        } else if (strcmp(key, "TOGGLE_KEY") == 0) {
+            if (strstr(val, "Both") || strstr(val, "both")) {
                 vl_engine->toggle_mode = TOGGLE_BOTH;
-            } else if (strstr(line, "Shift") && (strstr(line, "Control") || strstr(line, "Ctrl"))) {
+            } else if (strstr(val, "Shift") && (strstr(val, "Control") || strstr(val, "Ctrl"))) {
                 vl_engine->toggle_mode = TOGGLE_CTRL_SHIFT;
-            } else if (strstr(line, "Alt") || strstr(line, "alt")) {
+            } else if (strstr(val, "Alt") || strstr(val, "alt")) {
                 vl_engine->toggle_mode = TOGGLE_ALT_Z;
-            } else if (strstr(line, "Space") || strstr(line, "space")) {
+            } else if (strstr(val, "Space") || strstr(val, "space")) {
                 vl_engine->toggle_mode = TOGGLE_SHIFT_SPACE;
-            } else if (strstr(line, "None") || strstr(line, "none")) {
+            } else if (strstr(val, "None") || strstr(val, "none")) {
                 vl_engine->toggle_mode = TOGGLE_NONE;
             } else {
                 vl_engine->toggle_mode = TOGGLE_BOTH;
             }
-        } else if (strncmp(line, "W2U=", 4) == 0) {
-            vl_engine->w2u = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "BRACKET_TRANSFORM=", 18) == 0) {
-            vl_engine->bracket_transform = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "MACRO_ENABLED=", 14) == 0) {
-            vl_engine->macro_enabled = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "MACRO_IN_OFF_MODE=", 18) == 0) {
-            vl_engine->macro_in_off_mode = (strstr(line, "true") != NULL || strstr(line, "1") != NULL);
-        } else if (strncmp(line, "AUTO_CAPITALIZE_MACRO=", 22) == 0) {
-            vl_engine->auto_capitalize_macro = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "PER_APP_REMEMBER=", 17) == 0) {
-            vl_engine->per_app_remember = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "AUTO_DISABLE_URL_BAR=", 21) == 0) {
-            vl_engine->auto_disable_url_bar = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "COMPACT_MODE=", 13) == 0) {
-            vl_engine->compact_mode = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "OUTPUT_MODE=", 12) == 0) {
-            if (vl_engine->output_mode) g_free(vl_engine->output_mode);
-            if (strstr(line, "surrounding")) vl_engine->output_mode = g_strdup("surrounding");
-            else if (strstr(line, "forward")) vl_engine->output_mode = g_strdup("forward");
+        } else if (strcmp(key, "W2U") == 0) {
+            vl_engine->w2u = lotus_env_parse_bool(val, vl_engine->w2u);
+        } else if (strcmp(key, "BRACKET_TRANSFORM") == 0) {
+            vl_engine->bracket_transform = lotus_env_parse_bool(val, vl_engine->bracket_transform);
+        } else if (strcmp(key, "MACRO_ENABLED") == 0) {
+            vl_engine->macro_enabled = lotus_env_parse_bool(val, vl_engine->macro_enabled);
+        } else if (strcmp(key, "MACRO_IN_OFF_MODE") == 0) {
+            vl_engine->macro_in_off_mode = lotus_env_parse_bool(val, FALSE);
+        } else if (strcmp(key, "AUTO_CAPITALIZE_MACRO") == 0) {
+            vl_engine->auto_capitalize_macro = lotus_env_parse_bool(val, vl_engine->auto_capitalize_macro);
+        } else if (strcmp(key, "MACRO_TRIGGER_MODE") == 0) {
+            vl_engine->macro_trigger_mode = lotus_parse_macro_trigger_mode(val);
+        } else if (strcmp(key, "MACRO_TRIGGER_KEY") == 0) {
+            g_free(vl_engine->macro_trigger_key);
+            LotusMacroHotkey parsed_hk;
+            if (lotus_macro_hotkey_parse(val, &parsed_hk)) {
+                vl_engine->macro_trigger_key = g_strdup(parsed_hk.canonical);
+                vl_engine->macro_trigger_hotkey = parsed_hk;
+            } else {
+                vl_engine->macro_trigger_key = g_strdup("Tab");
+                lotus_macro_hotkey_parse("Tab", &vl_engine->macro_trigger_hotkey);
+            }
+        } else if (strcmp(key, "PER_APP_REMEMBER") == 0) {
+            vl_engine->per_app_remember = lotus_env_parse_bool(val, vl_engine->per_app_remember);
+        } else if (strcmp(key, "AUTO_DISABLE_URL_BAR") == 0) {
+            vl_engine->auto_disable_url_bar = lotus_env_parse_bool(val, vl_engine->auto_disable_url_bar);
+        } else if (strcmp(key, "COMPACT_MODE") == 0) {
+            vl_engine->compact_mode = lotus_env_parse_bool(val, vl_engine->compact_mode);
+        } else if (strcmp(key, "OUTPUT_MODE") == 0) {
+            g_free(vl_engine->output_mode);
+            if (g_ascii_strcasecmp(val, "surrounding") == 0) vl_engine->output_mode = g_strdup("surrounding");
+            else if (g_ascii_strcasecmp(val, "forward") == 0) vl_engine->output_mode = g_strdup("forward");
             else vl_engine->output_mode = g_strdup("preedit");
-        } else if (strncmp(line, "IM_FRAMEWORK=", 13) == 0) {
-            if (vl_engine->im_framework) g_free(vl_engine->im_framework);
-            if (strstr(line, "fcitx5")) vl_engine->im_framework = g_strdup("fcitx5");
-            else if (strstr(line, "uinput")) vl_engine->im_framework = g_strdup("uinput");
-            else if (strstr(line, "ibus")) vl_engine->im_framework = g_strdup("ibus");
+        } else if (strcmp(key, "IM_FRAMEWORK") == 0) {
+            g_free(vl_engine->im_framework);
+            if (g_ascii_strcasecmp(val, "fcitx5") == 0) vl_engine->im_framework = g_strdup("fcitx5");
+            else if (g_ascii_strcasecmp(val, "uinput") == 0) vl_engine->im_framework = g_strdup("uinput");
+            else if (g_ascii_strcasecmp(val, "ibus") == 0) vl_engine->im_framework = g_strdup("ibus");
             else vl_engine->im_framework = g_strdup("auto");
-        } else if (strncmp(line, "CHARSET=", 8) == 0) {
-            const char *val_p = line + 8;
-            while (*val_p == '"' || *val_p == '\'' || *val_p == ' ') val_p++;
-            vl_engine->charset = atoi(val_p);
-        } else if (strncmp(line, "AUTOSTART=", 10) == 0) {
-            vl_engine->autostart = (strstr(line, "false") == NULL && strstr(line, "0") == NULL);
-        } else if (strncmp(line, "UI_LANG=", 8) == 0) {
-            if (vl_engine->ui_lang) g_free(vl_engine->ui_lang);
-            if (strstr(line, "en") != NULL || strstr(line, "EN") != NULL) {
+        } else if (strcmp(key, "CHARSET") == 0) {
+            vl_engine->charset = atoi(val);
+        } else if (strcmp(key, "AUTOSTART") == 0) {
+            vl_engine->autostart = lotus_env_parse_bool(val, vl_engine->autostart);
+        } else if (strcmp(key, "UI_LANG") == 0) {
+            g_free(vl_engine->ui_lang);
+            if (g_ascii_strcasecmp(val, "en") == 0) {
                 vl_engine->ui_lang = g_strdup("en");
             } else {
                 vl_engine->ui_lang = g_strdup("vi");
             }
-        } else if (strncmp(line, "ICON_STYLE=", 11) == 0) {
-            if (vl_engine->icon_style) g_free(vl_engine->icon_style);
-            if (strstr(line, "monogram")) vl_engine->icon_style = g_strdup("monogram");
-            else if (strstr(line, "badge")) vl_engine->icon_style = g_strdup("badge");
-            else if (strstr(line, "lotus")) vl_engine->icon_style = g_strdup("lotus");
-            else if (strstr(line, "symbolic")) vl_engine->icon_style = g_strdup("symbolic");
+        } else if (strcmp(key, "ICON_STYLE") == 0) {
+            g_free(vl_engine->icon_style);
+            if (g_ascii_strcasecmp(val, "monogram") == 0) vl_engine->icon_style = g_strdup("monogram");
+            else if (g_ascii_strcasecmp(val, "badge") == 0) vl_engine->icon_style = g_strdup("badge");
+            else if (g_ascii_strcasecmp(val, "lotus") == 0) vl_engine->icon_style = g_strdup("lotus");
+            else if (g_ascii_strcasecmp(val, "symbolic") == 0) vl_engine->icon_style = g_strdup("symbolic");
+            else if (g_ascii_strcasecmp(val, "shield") == 0) vl_engine->icon_style = g_strdup("shield");
             else vl_engine->icon_style = g_strdup("flag");
-        } else if (strncmp(line, "FLAG_VARIANT=", 13) == 0) {
-            const char *fv_p = line + 13;
-            char fv_buf[16] = {0};
-            size_t fv_len = 0;
-            while (*fv_p == '"' || *fv_p == '\'' || *fv_p == ' ') fv_p++;
-            while (*fv_p && *fv_p != '"' && *fv_p != '\'' && *fv_p != '\n' && *fv_p != '\r' && *fv_p != ' ' && fv_len + 1 < sizeof(fv_buf)) {
-                fv_buf[fv_len++] = *fv_p++;
-            }
-            fv_buf[fv_len] = '\0';
-            if (vl_engine->flag_variant) g_free(vl_engine->flag_variant);
-            if (g_ascii_strcasecmp(fv_buf, "uk") == 0) vl_engine->flag_variant = g_strdup("uk");
-            else if (g_ascii_strcasecmp(fv_buf, "e") == 0) vl_engine->flag_variant = g_strdup("e");
+        } else if (strcmp(key, "FLAG_VARIANT") == 0) {
+            g_free(vl_engine->flag_variant);
+            if (g_ascii_strcasecmp(val, "uk") == 0) vl_engine->flag_variant = g_strdup("uk");
+            else if (g_ascii_strcasecmp(val, "e") == 0) vl_engine->flag_variant = g_strdup("e");
             else vl_engine->flag_variant = g_strdup("us");
-        } else if (strncmp(line, "RESTORE_KEY=", 12) == 0) {
-            if (vl_engine->restore_key) g_free(vl_engine->restore_key);
-            vl_engine->restore_key = g_strdup(lotus_restore_key_name(lotus_parse_restore_key_mode(line + 12)));
-        } else if (strncmp(line, "THEME=", 6) == 0) {
-            if (vl_engine->theme) g_free(vl_engine->theme);
-            if (strstr(line, "dark")) vl_engine->theme = g_strdup("dark");
-            else if (strstr(line, "light")) vl_engine->theme = g_strdup("light");
+        } else if (strcmp(key, "RESTORE_KEY") == 0) {
+            g_free(vl_engine->restore_key);
+            vl_engine->restore_key = g_strdup(lotus_restore_key_name(lotus_parse_restore_key_mode(val)));
+        } else if (strcmp(key, "THEME") == 0) {
+            g_free(vl_engine->theme);
+            if (g_ascii_strcasecmp(val, "dark") == 0) vl_engine->theme = g_strdup("dark");
+            else if (g_ascii_strcasecmp(val, "light") == 0) vl_engine->theme = g_strdup("light");
             else vl_engine->theme = g_strdup("auto");
         }
     }
@@ -522,7 +574,11 @@ static void ibus_lotus_load_user_config(IBusLotusEngine *vl_engine) {
     );
     lotuskey_set_smart_bilingual(vl_engine->session, vl_engine->smart_bilingual);
     lotuskey_set_modern_orthography(vl_engine->session, vl_engine->modern_orthography);
-    lotuskey_set_quick_telex(vl_engine->session, vl_engine->quick_telex);
+    lotuskey_set_quick_telex(vl_engine->session, FALSE);
+}
+
+static void ibus_lotus_load_user_config(IBusLotusEngine *vl_engine) {
+    ibus_lotus_load_user_config_ex(vl_engine, FALSE);
 }
 
 static void ibus_lotus_save_user_config(IBusLotusEngine *vl_engine) {
@@ -534,8 +590,55 @@ static void ibus_lotus_save_user_config(IBusLotusEngine *vl_engine) {
     chmod(dir_path, 0700);
     gchar *path = g_build_filename(dir_path, "config.env", NULL);
 
-    FILE *fp = fopen(path, "w");
+    /* Preserve extra KEY=VAL entries managed by the Python UI (accent, surface, etc.) */
+    static const char * const kKnownEnvKeys[] = {
+        "ENABLED=", "INPUT_METHOD=", "GRAMMAR_PROFILE=", "SMART_BILINGUAL=",
+        "MODERN_ORTHOGRAPHY=", "QUICK_TELEX=", "PREEDIT_UNDERLINE=", "MODE_MENU_KEY=",
+        "TOGGLE_KEY=", "W2U=", "BRACKET_TRANSFORM=", "MACRO_ENABLED=",
+        "MACRO_IN_OFF_MODE=", "AUTO_CAPITALIZE_MACRO=", "MACRO_TRIGGER_MODE=",
+        "MACRO_TRIGGER_KEY=", "PER_APP_REMEMBER=",
+        "AUTO_DISABLE_URL_BAR=", "COMPACT_MODE=", "OUTPUT_MODE=", "IM_FRAMEWORK=",
+        "CHARSET=", "AUTOSTART=", "UI_LANG=", "ICON_STYLE=",
+        "FLAG_VARIANT=", "RESTORE_KEY=", "THEME=", "SOUND_ENABLED=", NULL
+    };
+    GPtrArray *preserved_lines = g_ptr_array_new_with_free_func(g_free);
+    gchar *existing_env = NULL;
+    if (g_file_get_contents(path, &existing_env, NULL, NULL) && existing_env) {
+        gchar **lines = g_strsplit(existing_env, "\n", -1);
+        for (int i = 0; lines && lines[i]; i++) {
+            const gchar *ln = lines[i];
+            if (ln[0] == '\0' || ln[0] == '#' || !strchr(ln, '=')) continue;
+            gboolean known = FALSE;
+            for (int k = 0; kKnownEnvKeys[k]; k++) {
+                if (strncmp(ln, kKnownEnvKeys[k], strlen(kKnownEnvKeys[k])) == 0) {
+                    known = TRUE;
+                    break;
+                }
+            }
+            if (!known) {
+                gchar *copy = g_strdup(ln);
+                g_strchomp(copy);
+                if (copy[0] != '\0') {
+                    g_ptr_array_add(preserved_lines, copy);
+                } else {
+                    g_free(copy);
+                }
+            }
+        }
+        g_strfreev(lines);
+        g_free(existing_env);
+    }
+
+    gchar *tmp_path = g_build_filename(dir_path, ".config.env.tmpXXXXXX", NULL);
+    int tmp_fd = g_mkstemp_full(tmp_path, O_RDWR, 0600);
+    FILE *fp = (tmp_fd >= 0) ? fdopen(tmp_fd, "w") : NULL;
     if (!fp) {
+        if (tmp_fd >= 0) {
+            close(tmp_fd);
+            unlink(tmp_path);
+        }
+        g_free(tmp_path);
+        g_ptr_array_free(preserved_lines, TRUE);
         g_free(path);
         g_free(dir_path);
         return;
@@ -553,6 +656,10 @@ static void ibus_lotus_save_user_config(IBusLotusEngine *vl_engine) {
     const char *flag_var_str = vl_engine->flag_variant ? vl_engine->flag_variant : "us";
     const char *restore_key_str = vl_engine->restore_key ? vl_engine->restore_key : "esc";
     const char *theme_str = vl_engine->theme ? vl_engine->theme : "auto";
+    const char *macro_trig_mode_str = lotus_macro_trigger_mode_name(vl_engine->macro_trigger_mode);
+    const char *macro_trig_key_str = (vl_engine->macro_trigger_key && vl_engine->macro_trigger_key[0] != '\0')
+        ? vl_engine->macro_trigger_key
+        : "Tab";
 
     fprintf(fp, "ENABLED=\"%s\"\n", vl_engine->enabled ? "true" : "false");
     fprintf(fp, "INPUT_METHOD=\"%s\"\n", im_str);
@@ -568,6 +675,8 @@ static void ibus_lotus_save_user_config(IBusLotusEngine *vl_engine) {
     fprintf(fp, "MACRO_ENABLED=\"%s\"\n", vl_engine->macro_enabled ? "true" : "false");
     fprintf(fp, "MACRO_IN_OFF_MODE=\"%s\"\n", vl_engine->macro_in_off_mode ? "true" : "false");
     fprintf(fp, "AUTO_CAPITALIZE_MACRO=\"%s\"\n", vl_engine->auto_capitalize_macro ? "true" : "false");
+    fprintf(fp, "MACRO_TRIGGER_MODE=\"%s\"\n", macro_trig_mode_str);
+    fprintf(fp, "MACRO_TRIGGER_KEY=\"%s\"\n", macro_trig_key_str);
     fprintf(fp, "PER_APP_REMEMBER=\"%s\"\n", vl_engine->per_app_remember ? "true" : "false");
     fprintf(fp, "AUTO_DISABLE_URL_BAR=\"%s\"\n", vl_engine->auto_disable_url_bar ? "true" : "false");
     fprintf(fp, "COMPACT_MODE=\"%s\"\n", vl_engine->compact_mode ? "true" : "false");
@@ -580,68 +689,31 @@ static void ibus_lotus_save_user_config(IBusLotusEngine *vl_engine) {
     fprintf(fp, "FLAG_VARIANT=\"%s\"\n", flag_var_str);
     fprintf(fp, "RESTORE_KEY=\"%s\"\n", restore_key_str);
     fprintf(fp, "THEME=\"%s\"\n", theme_str);
+    fprintf(fp, "SOUND_ENABLED=\"%s\"\n", vl_engine->sound_enabled ? "true" : "false");
+    for (guint i = 0; i < preserved_lines->len; i++) {
+        fprintf(fp, "%s\n", (const char *)g_ptr_array_index(preserved_lines, i));
+    }
+    g_ptr_array_free(preserved_lines, TRUE);
+    fflush(fp);
+    fsync(fileno(fp));
+    fchmod(fileno(fp), 0600);
     fclose(fp);
-    chmod(path, 0600);
+
+    if (rename(tmp_path, path) != 0) {
+        unlink(tmp_path);
+    }
+    g_free(tmp_path);
 
     struct stat st;
     if (stat(path, &st) == 0) {
         vl_engine->config_mtime = st.st_mtime;
+        vl_engine->config_mtim = st.st_mtim;
+        vl_engine->config_size = st.st_size;
+        vl_engine->config_ino = st.st_ino;
+        vl_engine->config_loaded_once = TRUE;
     }
     g_free(path);
-
-    /* Synchronize config.json while preserving excluded_apps if already configured */
-    gchar *path_json = g_build_filename(dir_path, "config.json", NULL);
-    gchar *preserved_excluded_apps = NULL;
-    gchar *existing_json = NULL;
-    if (g_file_get_contents(path_json, &existing_json, NULL, NULL) && existing_json) {
-        const char *ex_key = strstr(existing_json, "\"excluded_apps\"");
-        if (ex_key) {
-            const char *br_open = strchr(ex_key, '[');
-            const char *br_close = br_open ? strchr(br_open, ']') : NULL;
-            if (br_open && br_close && br_close > br_open) {
-                preserved_excluded_apps = g_strndup(br_open, (gsize)(br_close - br_open + 1));
-            }
-        }
-        g_free(existing_json);
-    }
-
-    FILE *fp_json = fopen(path_json, "w");
-    if (fp_json) {
-        fprintf(fp_json, "{\n");
-        fprintf(fp_json, "    \"enabled\": %s,\n", vl_engine->enabled ? "true" : "false");
-        fprintf(fp_json, "    \"input_method\": %d,\n", vl_engine->input_method);
-        fprintf(fp_json, "    \"output_mode\": \"%s\",\n", vl_engine->output_mode ? vl_engine->output_mode : "preedit");
-        fprintf(fp_json, "    \"im_framework\": \"%s\",\n", vl_engine->im_framework ? vl_engine->im_framework : "auto");
-        fprintf(fp_json, "    \"charset\": %d,\n", vl_engine->charset);
-        fprintf(fp_json, "    \"free_tone_marking\": %s,\n", vl_engine->sen_flex ? "true" : "false");
-        fprintf(fp_json, "    \"modern_tone_style\": %s,\n", vl_engine->modern_orthography ? "true" : "false");
-        fprintf(fp_json, "    \"auto_correct\": %s,\n", vl_engine->smart_bilingual ? "true" : "false");
-        fprintf(fp_json, "    \"w2u\": %s,\n", vl_engine->w2u ? "true" : "false");
-        fprintf(fp_json, "    \"bracket_transform\": %s,\n", vl_engine->bracket_transform ? "true" : "false");
-        fprintf(fp_json, "    \"macro_enabled\": %s,\n", vl_engine->macro_enabled ? "true" : "false");
-        fprintf(fp_json, "    \"macro_in_off_mode\": %s,\n", vl_engine->macro_in_off_mode ? "true" : "false");
-        fprintf(fp_json, "    \"auto_capitalize_macro\": %s,\n", vl_engine->auto_capitalize_macro ? "true" : "false");
-        fprintf(fp_json, "    \"per_app_remember\": %s,\n", vl_engine->per_app_remember ? "true" : "false");
-        fprintf(fp_json, "    \"auto_disable_url_bar\": %s,\n", vl_engine->auto_disable_url_bar ? "true" : "false");
-        fprintf(fp_json, "    \"compact_mode\": %s,\n", vl_engine->compact_mode ? "true" : "false");
-        fprintf(fp_json, "    \"toggle_key\": \"%s\",\n", tm_str);
-        fprintf(fp_json, "    \"mode_menu_key\": \"%s\",\n", vl_engine->grave_menu_enabled ? "grave" : "None");
-        fprintf(fp_json, "    \"quick_telex\": %s,\n", vl_engine->quick_telex ? "true" : "false");
-        fprintf(fp_json, "    \"preedit_underline\": %s,\n", vl_engine->preedit_underline ? "true" : "false");
-        fprintf(fp_json, "    \"autostart\": %s,\n", vl_engine->autostart ? "true" : "false");
-        fprintf(fp_json, "    \"ui_lang\": \"%s\",\n", lang_str);
-        fprintf(fp_json, "    \"icon_style\": \"%s\",\n", icon_style_str);
-        fprintf(fp_json, "    \"flag_variant\": \"%s\",\n", flag_var_str);
-        fprintf(fp_json, "    \"restore_key\": \"%s\",\n", restore_key_str);
-        fprintf(fp_json, "    \"theme\": \"%s\",\n", theme_str);
-        fprintf(fp_json, "    \"excluded_apps\": %s\n",
-                preserved_excluded_apps ? preserved_excluded_apps : "[\"kitty\", \"Alacritty\", \"wezterm\", \"foot\", \"gnome-terminal-server\", \"konsole\"]");
-        fprintf(fp_json, "}\n");
-        fclose(fp_json);
-        chmod(path_json, 0600);
-    }
-    if (preserved_excluded_apps) g_free(preserved_excluded_apps);
-    g_free(path_json);
+    /* Do NOT overwrite config.json from IBus daemon: Python UI owns config.json and merges config.env on newer/equal mtime. */
     g_free(dir_path);
 }
 
@@ -657,6 +729,9 @@ static const char *ibus_lotus_resolve_icon_filename(IBusLotusEngine *vl_engine) 
     }
     if (strcmp(style, "symbolic") == 0) {
         return vl_engine->enabled ? "lotuskey-symbolic.svg" : "lotuskey-off-symbolic.svg";
+    }
+    if (strcmp(style, "shield") == 0) {
+        return vl_engine->enabled ? "lotuskey-badge-vn.svg" : "lotuskey-badge-en.svg";
     }
     if (strcmp(style, "monogram") == 0) {
         if (vl_engine->enabled) {
@@ -689,7 +764,7 @@ static const char *ibus_lotus_resolve_status_symbol(IBusLotusEngine *vl_engine) 
         if (strcmp(flag_var, "e") == 0) return "E";
         return (strcmp(flag_var, "uk") == 0) ? "UK" : "US";
     }
-    if (strcmp(style, "symbolic") == 0 || strcmp(style, "lotus") == 0) {
+    if (strcmp(style, "symbolic") == 0 || strcmp(style, "lotus") == 0 || strcmp(style, "shield") == 0) {
         return vl_engine->enabled ? "VN" : "EN";
     }
     if (vl_engine->enabled) {
@@ -703,10 +778,20 @@ static const char *ibus_lotus_resolve_status_symbol(IBusLotusEngine *vl_engine) 
 
 static gchar *ibus_lotus_find_icon_file(const char *fname) {
     if (!fname || !fname[0]) return NULL;
+    static GHashTable *s_icon_cache = NULL;
+    if (!s_icon_cache) {
+        s_icon_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    }
+    const gchar *cached = (const gchar *)g_hash_table_lookup(s_icon_cache, fname);
+    if (cached) {
+        return cached[0] ? g_strdup(cached) : NULL;
+    }
+
     const gchar *home = g_get_home_dir();
     if (home) {
         gchar *user_p = g_build_filename(home, ".local", "share", "icons", "hicolor", "scalable", "apps", fname, NULL);
         if (g_file_test(user_p, G_FILE_TEST_EXISTS)) {
+            g_hash_table_insert(s_icon_cache, g_strdup(fname), g_strdup(user_p));
             return user_p;
         }
         g_free(user_p);
@@ -714,6 +799,7 @@ static gchar *ibus_lotus_find_icon_file(const char *fname) {
 
     gchar *sys_p = g_build_filename("/usr/share/icons/hicolor/scalable/apps", fname, NULL);
     if (g_file_test(sys_p, G_FILE_TEST_EXISTS)) {
+        g_hash_table_insert(s_icon_cache, g_strdup(fname), g_strdup(sys_p));
         return sys_p;
     }
     g_free(sys_p);
@@ -738,11 +824,13 @@ static gchar *ibus_lotus_find_icon_file(const char *fname) {
             if (g_file_test(candidates[i], G_FILE_TEST_EXISTS)) {
                 gchar *found = candidates[i];
                 for (size_t j = i + 1; j < 4; j++) g_free(candidates[j]);
+                g_hash_table_insert(s_icon_cache, g_strdup(fname), g_strdup(found));
                 return found;
             }
             g_free(candidates[i]);
         }
     }
+    g_hash_table_insert(s_icon_cache, g_strdup(fname), g_strdup(""));
     return NULL;
 }
 
@@ -924,6 +1012,7 @@ static void ibus_lotus_build_prop_list(IBusLotusEngine *vl_engine) {
     gboolean ic_badge   = (strcmp(curr_ic, "badge") == 0);
     gboolean ic_lotus   = (strcmp(curr_ic, "lotus") == 0);
     gboolean ic_symb    = (strcmp(curr_ic, "symbolic") == 0);
+    gboolean ic_shield  = (strcmp(curr_ic, "shield") == 0);
 
     ibus_prop_list_append(ic_sub, ibus_property_new(
         "icon-flag-us", PROP_TYPE_RADIO,
@@ -953,10 +1042,14 @@ static void ibus_lotus_build_prop_list(IBusLotusEngine *vl_engine) {
         "icon-symbolic", PROP_TYPE_RADIO,
         ibus_text_new_from_static_string(is_en ? "Monochrome" : "Đơn sắc"), NULL, NULL,
         TRUE, TRUE, ic_symb ? PROP_STATE_CHECKED : PROP_STATE_UNCHECKED, NULL));
+    ibus_prop_list_append(ic_sub, ibus_property_new(
+        "icon-shield", PROP_TYPE_RADIO,
+        ibus_text_new_from_static_string(is_en ? "Shield" : "Khiên"), NULL, NULL,
+        TRUE, TRUE, ic_shield ? PROP_STATE_CHECKED : PROP_STATE_UNCHECKED, NULL));
 
     const char *ic_short = is_en
-        ? (ic_flag_uk ? "Vietnam Flag / UK" : (ic_flag_e ? "Vietnam Flag / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "V / E" : (ic_lotus ? "Lotus" : (ic_symb ? "Mono" : "Vietnam Flag"))))))
-        : (ic_flag_uk ? "Cờ Việt Nam / UK" : (ic_flag_e ? "Cờ Việt Nam / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "Chữ V/E" : (ic_lotus ? "Hoa sen" : (ic_symb ? "Đơn sắc" : "Cờ Việt Nam"))))));
+        ? (ic_flag_uk ? "Vietnam Flag / UK" : (ic_flag_e ? "Vietnam Flag / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "V / E" : (ic_lotus ? "Lotus" : (ic_symb ? "Mono" : (ic_shield ? "Shield" : "Vietnam Flag")))))))
+        : (ic_flag_uk ? "Cờ Việt Nam / UK" : (ic_flag_e ? "Cờ Việt Nam / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "Chữ V/E" : (ic_lotus ? "Hoa sen" : (ic_symb ? "Đơn sắc" : (ic_shield ? "Khiên" : "Cờ Việt Nam")))))));
     char ic_menu_title[96];
     snprintf(ic_menu_title, sizeof(ic_menu_title), "%s: %s",
              is_en ? "Tray icon" : "Biểu tượng", ic_short);
@@ -1048,6 +1141,9 @@ static void ibus_lotus_engine_init(IBusLotusEngine *vl_engine) {
     vl_engine->macro_enabled = TRUE;
     vl_engine->macro_in_off_mode = FALSE;
     vl_engine->auto_capitalize_macro = TRUE;
+    vl_engine->macro_trigger_mode = LOTUS_MACRO_TRIGGER_AUTO;
+    vl_engine->macro_trigger_key = g_strdup("Tab");
+    lotus_macro_hotkey_parse(vl_engine->macro_trigger_key, &vl_engine->macro_trigger_hotkey);
     vl_engine->per_app_remember = TRUE;
     vl_engine->auto_disable_url_bar = TRUE;
     vl_engine->compact_mode = TRUE;
@@ -1111,6 +1207,10 @@ static void ibus_lotus_engine_finalize(GObject *object) {
     if (vl_engine->theme) {
         g_free(vl_engine->theme);
         vl_engine->theme = NULL;
+    }
+    if (vl_engine->macro_trigger_key) {
+        g_free(vl_engine->macro_trigger_key);
+        vl_engine->macro_trigger_key = NULL;
     }
     if (vl_engine->status_prop) {
         g_object_unref(vl_engine->status_prop);
@@ -1183,6 +1283,13 @@ static void ibus_lotus_engine_focus_in(IBusEngine *engine) {
     IBusLotusEngine *vl_engine = (IBusLotusEngine *)engine;
     active_engines = g_list_remove(active_engines, vl_engine);
     active_engines = g_list_prepend(active_engines, vl_engine);
+    gboolean prev_enabled = vl_engine->enabled;
+    gint prev_im = vl_engine->input_method;
+    gint prev_cs = vl_engine->charset;
+    gchar *prev_style = g_strdup(vl_engine->icon_style ? vl_engine->icon_style : "");
+    gchar *prev_flag = g_strdup(vl_engine->flag_variant ? vl_engine->flag_variant : "");
+    gchar *prev_lang = g_strdup(vl_engine->ui_lang ? vl_engine->ui_lang : "");
+
     ibus_lotus_load_user_config(vl_engine);
     guint purpose = IBUS_INPUT_PURPOSE_FREE_FORM;
     guint hints = IBUS_INPUT_HINT_NONE;
@@ -1193,12 +1300,26 @@ static void ibus_lotus_engine_focus_in(IBusEngine *engine) {
     vl_engine->ctrl_pressed = FALSE;
     vl_engine->shift_pressed = FALSE;
     vl_engine->other_key_in_chord = FALSE;
-    ibus_lotus_build_prop_list(vl_engine);
-    ibus_engine_register_properties(engine, vl_engine->prop_list);
-    if (vl_engine->status_prop) {
-        ibus_engine_update_property(engine, vl_engine->status_prop);
+
+    gboolean ui_changed = (!vl_engine->prop_list) ||
+                          (prev_enabled != vl_engine->enabled) ||
+                          (prev_im != vl_engine->input_method) ||
+                          (prev_cs != vl_engine->charset) ||
+                          (g_strcmp0(prev_style, vl_engine->icon_style ? vl_engine->icon_style : "") != 0) ||
+                          (g_strcmp0(prev_flag, vl_engine->flag_variant ? vl_engine->flag_variant : "") != 0) ||
+                          (g_strcmp0(prev_lang, vl_engine->ui_lang ? vl_engine->ui_lang : "") != 0);
+    g_free(prev_style);
+    g_free(prev_flag);
+    g_free(prev_lang);
+
+    if (ui_changed) {
+        ibus_lotus_build_prop_list(vl_engine);
+        ibus_engine_register_properties(engine, vl_engine->prop_list);
+        if (vl_engine->status_prop) {
+            ibus_engine_update_property(engine, vl_engine->status_prop);
+        }
+        ibus_lotus_sni_notify_update();
     }
-    ibus_lotus_sni_notify_update();
     IBUS_ENGINE_CLASS(ibus_lotus_engine_parent_class)->focus_in(engine);
 }
 
@@ -1408,6 +1529,9 @@ static void ibus_lotus_engine_property_activate(IBusEngine *engine, const gchar 
         } else if (g_strcmp0(prop_name, "icon-symbolic") == 0) {
             g_free(vl_engine->icon_style);
             vl_engine->icon_style = g_strdup("symbolic");
+        } else if (g_strcmp0(prop_name, "icon-shield") == 0) {
+            g_free(vl_engine->icon_style);
+            vl_engine->icon_style = g_strdup("shield");
         }
     } else if (g_strcmp0(prop_name, "smart-bilingual") == 0) {
         vl_engine->smart_bilingual = (prop_state == PROP_STATE_CHECKED);
@@ -1454,6 +1578,104 @@ static void ibus_lotus_restore_raw_word(IBusLotusEngine *vl_engine) {
     ibus_lotus_engine_reset_internal(vl_engine);
 }
 
+static uint32_t ibus_lotus_keyval_to_vk(
+    guint keyval,
+    guint state,
+    bool *out_ctrl,
+    bool *out_alt,
+    bool *out_shift,
+    bool *out_win
+) {
+    if (out_ctrl)  *out_ctrl  = (state & IBUS_CONTROL_MASK) != 0;
+    if (out_alt)   *out_alt   = (state & IBUS_MOD1_MASK) != 0;
+    if (out_shift) *out_shift = (state & IBUS_SHIFT_MASK) != 0;
+    if (out_win)   *out_win   = (state & IBUS_SUPER_MASK) != 0;
+
+    if (keyval == IBUS_KEY_Tab || keyval == IBUS_KEY_ISO_Left_Tab ||
+        keyval == IBUS_KEY_KP_Tab || keyval == '\t') {
+        return 0x09u;
+    }
+    if (keyval == IBUS_KEY_Return || keyval == IBUS_KEY_KP_Enter ||
+        keyval == IBUS_KEY_Linefeed || keyval == '\r' || keyval == '\n') {
+        return 0x0Du;
+    }
+    if (keyval == IBUS_KEY_space || keyval == IBUS_KEY_KP_Space || keyval == ' ') {
+        return 0x20u;
+    }
+    if (keyval >= IBUS_KEY_F1 && keyval <= IBUS_KEY_F12) {
+        return 0x70u + (uint32_t)(keyval - IBUS_KEY_F1);
+    }
+    if (keyval == IBUS_KEY_Insert || keyval == IBUS_KEY_KP_Insert) {
+        return 0x2Du;
+    }
+    if (keyval == IBUS_KEY_Pause || keyval == IBUS_KEY_Break) {
+        return 0x13u;
+    }
+    if (keyval >= 'a' && keyval <= 'z') {
+        return (uint32_t)(keyval - 'a' + 'A');
+    }
+    if ((keyval >= 'A' && keyval <= 'Z') || (keyval >= '0' && keyval <= '9')) {
+        return (uint32_t)keyval;
+    }
+    switch (keyval) {
+        case '`':  return 0xC0u;
+        case ';':  return 0xBAu;
+        case '\'': return 0xDEu;
+        case '/':  return 0xBFu;
+        case '\\': return 0xDCu;
+        case '[':  return 0xDBu;
+        case ']':  return 0xDDu;
+        case ',':  return 0xBCu;
+        case '.':  return 0xBEu;
+        case '-':  return 0xBDu;
+        case '=':  return 0xBBu;
+        default:   break;
+    }
+    if (state & IBUS_SHIFT_MASK) {
+        switch (keyval) {
+            case '~': return 0xC0u;
+            case ':': return 0xBAu;
+            case '"': return 0xDEu;
+            case '?': return 0xBFu;
+            case '|': return 0xDCu;
+            case '{': return 0xDBu;
+            case '}': return 0xDDu;
+            case '<': return 0xBCu;
+            case '>': return 0xBEu;
+            case '_': return 0xBDu;
+            case '+': return 0xBBu;
+            default:  break;
+        }
+    }
+    return 0u;
+}
+
+static void ibus_lotus_commit_off_mode_macro(IBusLotusEngine *vl_engine, const char *expanded, gboolean append_space) {
+    IBusEngine *engine = (IBusEngine *)vl_engine;
+    size_t del_n = vl_engine->raw_typed_len;
+    vl_engine->raw_typed[0] = '\0';
+    vl_engine->raw_typed_len = 0;
+    if (vl_engine->client_caps & IBUS_CAP_SURROUNDING_TEXT) {
+        ibus_engine_delete_surrounding_text(engine, -(gint)del_n, (guint)del_n);
+    } else {
+        for (size_t i = 0; i < del_n; i++) {
+            ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, 14, 0);
+            ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, 14, IBUS_RELEASE_MASK);
+        }
+    }
+    char converted[1024];
+    lotus_convert_charset(expanded, vl_engine->charset, converted, sizeof(converted));
+    if (append_space) {
+        char out_space[1028];
+        snprintf(out_space, sizeof(out_space), "%s ", converted);
+        IBusText *commit_text = ibus_text_new_from_string(out_space);
+        ibus_engine_commit_text(engine, commit_text);
+    } else if (converted[0] != '\0') {
+        IBusText *commit_text = ibus_text_new_from_string(converted);
+        ibus_engine_commit_text(engine, commit_text);
+    }
+}
+
 static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint keyval, guint keycode, guint state) {
     IBusLotusEngine *vl_engine = (IBusLotusEngine *)engine;
     (void)keycode;
@@ -1467,6 +1689,7 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
 
             if (vl_engine->ctrl_pressed && vl_engine->shift_pressed && !vl_engine->other_key_in_chord) {
                 if (vl_engine->toggle_mode == TOGGLE_CTRL_SHIFT || vl_engine->toggle_mode == TOGGLE_BOTH) {
+                    vl_engine->other_key_in_chord = TRUE;
                     ibus_lotus_toggle_vietnamese(vl_engine);
                 }
             }
@@ -1536,6 +1759,52 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
         }
     }
 
+    /* Custom Macro Hotkey Trigger (runs before Ctrl/Alt/Super bypass) */
+    if (vl_engine->macro_enabled &&
+        vl_engine->macro_trigger_mode == LOTUS_MACRO_TRIGGER_HOTKEY &&
+        g_macro_table.count > 0) {
+        bool hk_ctrl = false, hk_alt = false, hk_shift = false, hk_win = false;
+        uint32_t hk_vk = ibus_lotus_keyval_to_vk(keyval, state, &hk_ctrl, &hk_alt, &hk_shift, &hk_win);
+        if (hk_vk != 0u &&
+            lotus_macro_hotkey_matches(&vl_engine->macro_trigger_hotkey,
+                                       hk_vk, hk_ctrl, hk_alt, hk_shift, hk_win)) {
+            char expanded[512];
+            if (vl_engine->enabled && vl_engine->session && lotuskey_is_composing(vl_engine->session)) {
+                const char *raw_before = (vl_engine->raw_typed_len > 0)
+                    ? vl_engine->raw_typed
+                    : lotuskey_get_raw_text(vl_engine->session);
+                const char *comp_before = lotuskey_get_composing_text(vl_engine->session);
+                if (lotus_rules_macro_expand_word(&g_macro_table,
+                                                  true,
+                                                  vl_engine->auto_capitalize_macro ? true : false,
+                                                  comp_before,
+                                                  raw_before,
+                                                  expanded,
+                                                  sizeof(expanded))) {
+                    if (!ibus_lotus_use_preedit_mode(vl_engine)) {
+                        ibus_lotus_sync_direct_output(vl_engine, expanded);
+                    } else {
+                        char converted[1024];
+                        lotus_convert_charset(expanded, vl_engine->charset, converted, sizeof(converted));
+                        if (converted[0] != '\0') {
+                            IBusText *commit_text = ibus_text_new_from_string(converted);
+                            ibus_engine_commit_text(engine, commit_text);
+                        }
+                    }
+                    ibus_lotus_engine_reset_internal(vl_engine);
+                    return TRUE;
+                }
+            } else if (!vl_engine->enabled && vl_engine->macro_in_off_mode && vl_engine->raw_typed_len > 0) {
+                if (lotus_rules_macro_lookup(&g_macro_table, vl_engine->raw_typed,
+                                             vl_engine->auto_capitalize_macro ? true : false,
+                                             expanded, sizeof(expanded))) {
+                    ibus_lotus_commit_off_mode_macro(vl_engine, expanded, FALSE);
+                    return TRUE;
+                }
+            }
+        }
+    }
+
     /* Pass through system hotkeys (Ctrl, Alt, Super/Win) */
     if (state & (IBUS_CONTROL_MASK | IBUS_MOD1_MASK | IBUS_SUPER_MASK)) {
         if (lotuskey_is_composing(vl_engine->session)) {
@@ -1564,7 +1833,11 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
         (keyval >= IBUS_KEY_Home && keyval <= IBUS_KEY_Insert) ||
         (keyval >= IBUS_KEY_KP_Home && keyval <= IBUS_KEY_KP_Delete)) {
         if (lotuskey_is_composing(vl_engine->session)) {
-            ibus_lotus_commit_composing(vl_engine, NULL);
+            gboolean is_enter_or_tab = (keyval == IBUS_KEY_Return || keyval == IBUS_KEY_KP_Enter ||
+                                        keyval == IBUS_KEY_Linefeed || keyval == IBUS_KEY_Tab ||
+                                        keyval == IBUS_KEY_ISO_Left_Tab || keyval == IBUS_KEY_KP_Tab ||
+                                        keyval == '\r' || keyval == '\n' || keyval == '\t');
+            ibus_lotus_commit_composing_ex(vl_engine, NULL, is_enter_or_tab);
         }
         if (vl_engine->session) {
             lotuskey_append_context(vl_engine->session, "");
@@ -1603,28 +1876,13 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
                 lotus_raw_buffer_append(vl_engine->raw_typed, &vl_engine->raw_typed_len, sizeof(vl_engine->raw_typed), (char)keyval);
                 return FALSE;
             }
-            if (keyval == ' ' && vl_engine->raw_typed_len > 0) {
+            if (vl_engine->macro_trigger_mode == LOTUS_MACRO_TRIGGER_AUTO &&
+                keyval == ' ' && vl_engine->raw_typed_len > 0) {
                 char expanded[512];
                 if (lotus_rules_macro_lookup(&g_macro_table, vl_engine->raw_typed,
                                              vl_engine->auto_capitalize_macro ? true : false,
                                              expanded, sizeof(expanded))) {
-                    size_t del_n = vl_engine->raw_typed_len;
-                    vl_engine->raw_typed[0] = '\0';
-                    vl_engine->raw_typed_len = 0;
-                    if (vl_engine->client_caps & IBUS_CAP_SURROUNDING_TEXT) {
-                        ibus_engine_delete_surrounding_text(engine, -(gint)del_n, (guint)del_n);
-                    } else {
-                        for (size_t i = 0; i < del_n; i++) {
-                            ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, 14, 0);
-                            ibus_engine_forward_key_event(engine, IBUS_KEY_BackSpace, 14, IBUS_RELEASE_MASK);
-                        }
-                    }
-                    char converted[1024];
-                    lotus_convert_charset(expanded, vl_engine->charset, converted, sizeof(converted));
-                    char out_space[1028];
-                    snprintf(out_space, sizeof(out_space), "%s ", converted);
-                    IBusText *commit_text = ibus_text_new_from_string(out_space);
-                    ibus_engine_commit_text(engine, commit_text);
+                    ibus_lotus_commit_off_mode_macro(vl_engine, expanded, TRUE);
                     return TRUE;
                 }
             }
@@ -1656,6 +1914,7 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
             return TRUE;
         }
         if (br_act == LOTUS_BRACKET_TRANSFORMED) {
+            vl_engine->replayed_after_backspace = FALSE;
             lotus_raw_buffer_append(vl_engine->raw_typed, &vl_engine->raw_typed_len, sizeof(vl_engine->raw_typed), orig_ascii);
             ibus_lotus_update_preedit(vl_engine);
             return TRUE;
@@ -1664,6 +1923,36 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
         /* Handle W2U option (initial 'w'/'W' -> 'ư'/'Ư' or literal 'w'/'W') */
         if (lotus_apply_initial_w_rule(vl_engine->session, vl_engine->input_method,
                                        vl_engine->w2u ? true : false, orig_ascii)) {
+            vl_engine->replayed_after_backspace = FALSE;
+            lotus_raw_buffer_append(vl_engine->raw_typed, &vl_engine->raw_typed_len, sizeof(vl_engine->raw_typed), orig_ascii);
+            ibus_lotus_update_preedit(vl_engine);
+            return TRUE;
+        }
+
+        bool hybrid_commit_digit = false;
+        if (lotus_apply_hybrid_vni_digit(vl_engine->session, vl_engine->input_method,
+                                         orig_ascii, &hybrid_commit_digit)) {
+            const char *curr_raw = lotuskey_get_composing_text(vl_engine->session);
+            if (hybrid_commit_digit) {
+                char trail[2] = { orig_ascii, '\0' };
+                if (!ibus_lotus_use_preedit_mode(vl_engine)) {
+                    char direct_buf[1028];
+                    snprintf(direct_buf, sizeof(direct_buf), "%s%s", curr_raw ? curr_raw : "", trail);
+                    ibus_lotus_sync_direct_output(vl_engine, direct_buf);
+                } else {
+                    char converted[1024];
+                    lotus_convert_charset(curr_raw ? curr_raw : "", vl_engine->charset, converted, sizeof(converted));
+                    char full_commit[1028];
+                    snprintf(full_commit, sizeof(full_commit), "%s%s", converted, trail);
+                    if (full_commit[0] != '\0') {
+                        IBusText *commit_text = ibus_text_new_from_string(full_commit);
+                        ibus_engine_commit_text(engine, commit_text);
+                    }
+                }
+                ibus_lotus_engine_reset_internal(vl_engine);
+                return TRUE;
+            }
+            vl_engine->replayed_after_backspace = FALSE;
             lotus_raw_buffer_append(vl_engine->raw_typed, &vl_engine->raw_typed_len, sizeof(vl_engine->raw_typed), orig_ascii);
             ibus_lotus_update_preedit(vl_engine);
             return TRUE;
@@ -1682,19 +1971,8 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
         guint feed_key = (guint)(unsigned char)effective_key;
 
         if (!is_word_char) {
+            vl_engine->replayed_after_backspace = FALSE;
             if (lotuskey_is_composing(vl_engine->session)) {
-                if (feed_key == '(' || feed_key == '[' || feed_key == '{') {
-                    lotuskey_feed_char(vl_engine->session, feed_key);
-                    const char *committed = lotuskey_get_last_text(vl_engine->session);
-                    char converted[1024];
-                    lotus_convert_charset(committed ? committed : "", vl_engine->charset, converted, sizeof(converted));
-                    char buf[1028];
-                    snprintf(buf, sizeof(buf), "%s%c", converted, (char)feed_key);
-                    IBusText *commit_text = ibus_text_new_from_string(buf);
-                    ibus_engine_commit_text(engine, commit_text);
-                    ibus_lotus_engine_reset_internal(vl_engine);
-                    return TRUE;
-                }
                 char trail[2] = { (char)feed_key, '\0' };
                 ibus_lotus_commit_composing(vl_engine, trail);
                 return TRUE;
@@ -1713,12 +1991,25 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
             }
         }
 
+        char raw_before_key[sizeof(vl_engine->raw_typed)];
+        if (vl_engine->raw_typed_len > 0 && vl_engine->raw_typed_len < sizeof(raw_before_key)) {
+            memcpy(raw_before_key, vl_engine->raw_typed, vl_engine->raw_typed_len);
+            raw_before_key[vl_engine->raw_typed_len] = '\0';
+        } else {
+            raw_before_key[0] = '\0';
+        }
         lotus_raw_buffer_append(vl_engine->raw_typed, &vl_engine->raw_typed_len, sizeof(vl_engine->raw_typed), orig_ascii);
 
-        /* Telex stop-coda and tone corrections */
-        if (lotus_apply_telex_pre_feed_correction(vl_engine->session, vl_engine->input_method,
-                                                  vl_engine->replayed_after_backspace ? true : false,
-                                                  effective_key)) {
+        /* Quick Telex & Telex stop-coda and tone corrections */
+        gboolean pre_handled =
+            (lotus_apply_quick_telex(vl_engine->session, vl_engine->input_method,
+                                     vl_engine->quick_telex ? true : false,
+                                     raw_before_key, effective_key) ||
+             lotus_apply_telex_pre_feed_correction(vl_engine->session, vl_engine->input_method,
+                                                   vl_engine->replayed_after_backspace ? true : false,
+                                                   effective_key)) ? TRUE : FALSE;
+        vl_engine->replayed_after_backspace = FALSE;
+        if (pre_handled) {
             ibus_lotus_update_preedit(vl_engine);
             return TRUE;
         }
@@ -1729,11 +2020,17 @@ static gboolean ibus_lotus_engine_process_key_event(IBusEngine *engine, guint ke
 
         if (action == LOTUSKEY_ACTION_COMMIT) {
             const char *committed = lotuskey_get_last_text(vl_engine->session);
-            char converted[1024];
-            lotus_convert_charset(committed ? committed : "", vl_engine->charset, converted, sizeof(converted));
-            if (converted[0] != '\0') {
-                IBusText *commit_text = ibus_text_new_from_string(converted);
-                ibus_engine_commit_text(engine, commit_text);
+            if (!ibus_lotus_use_preedit_mode(vl_engine)) {
+                if (committed && committed[0] != '\0') {
+                    ibus_lotus_sync_direct_output(vl_engine, committed);
+                }
+            } else {
+                char converted[1024];
+                lotus_convert_charset(committed ? committed : "", vl_engine->charset, converted, sizeof(converted));
+                if (converted[0] != '\0') {
+                    IBusText *commit_text = ibus_text_new_from_string(converted);
+                    ibus_engine_commit_text(engine, commit_text);
+                }
             }
             ibus_lotus_engine_reset_internal(vl_engine);
             return TRUE;
@@ -1774,7 +2071,6 @@ static void ibus_lotus_engine_class_init(IBusLotusEngineClass *klass) {
  * Renders the 100% flat SVG flag icon (lotuskey-flag-vn/us/uk.svg) directly
  * on Ubuntu GNOME Top Bar (ubuntu-appindicators), KDE Plasma, XFCE, Waybar.
  * ============================================================================ */
-static GDBusConnection *g_sni_conn = NULL;
 static guint32 g_sni_menu_revision = 1;
 static gboolean g_sni_fallback_enabled = TRUE;
 static gint g_sni_fallback_im = LOTUS_IM_TELEX;
@@ -1881,7 +2177,7 @@ static gboolean sni_is_action_item_id(gint id) {
             (id >= 31 && id <= 34) ||
             (id >= 41 && id <= 45) ||
             (id >= 51 && id <= 53) ||
-            (id >= 61 && id <= 67));
+            (id >= 61 && id <= 68));
 }
 
 static void sni_mutate_engine_for_item(IBusLotusEngine *vl, gint item_id) {
@@ -1981,6 +2277,10 @@ static void sni_mutate_engine_for_item(IBusLotusEngine *vl, gint item_id) {
         case 67:
             g_free(vl->icon_style);
             vl->icon_style = g_strdup("monogram");
+            break;
+        case 68:
+            g_free(vl->icon_style);
+            vl->icon_style = g_strdup("shield");
             break;
         default:
             break;
@@ -2085,6 +2385,7 @@ static void sni_fill_menu_item_props(gint id, GVariantBuilder *props) {
     gboolean ic_badge   = (strcmp(st, "badge") == 0);
     gboolean ic_lotus   = (strcmp(st, "lotus") == 0);
     gboolean ic_symb    = (strcmp(st, "symbolic") == 0);
+    gboolean ic_shield  = (strcmp(st, "shield") == 0);
 
     char label_buf[128] = {0};
     const char *label = label_buf;
@@ -2208,8 +2509,8 @@ static void sni_fill_menu_item_props(gint id, GVariantBuilder *props) {
         /* Submenu 60: Icon Style */
         case 60: {
             const char *ic_s = is_en
-                ? (ic_flag_uk ? "Vietnam Flag / UK" : (ic_flag_e ? "Vietnam Flag / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "V / E" : (ic_lotus ? "Lotus" : (ic_symb ? "Mono" : "Vietnam Flag"))))))
-                : (ic_flag_uk ? "Cờ Việt Nam / UK" : (ic_flag_e ? "Cờ Việt Nam / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "Chữ V/E" : (ic_lotus ? "Hoa sen" : (ic_symb ? "Đơn sắc" : "Cờ Việt Nam"))))));
+                ? (ic_flag_uk ? "Vietnam Flag / UK" : (ic_flag_e ? "Vietnam Flag / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "V / E" : (ic_lotus ? "Lotus" : (ic_symb ? "Mono" : (ic_shield ? "Shield" : "Vietnam Flag")))))))
+                : (ic_flag_uk ? "Cờ Việt Nam / UK" : (ic_flag_e ? "Cờ Việt Nam / E" : (ic_mono ? "Monogram L·K" : (ic_badge ? "Chữ V/E" : (ic_lotus ? "Hoa sen" : (ic_symb ? "Đơn sắc" : (ic_shield ? "Khiên" : "Cờ Việt Nam")))))));
             snprintf(label_buf, sizeof(label_buf), "%s: %s", is_en ? "Tray icon" : "Biểu tượng", ic_s);
             is_submenu_parent = TRUE;
             break;
@@ -2249,6 +2550,11 @@ static void sni_fill_menu_item_props(gint id, GVariantBuilder *props) {
             toggle_type = "radio";
             checked = ic_mono;
             break;
+        case 68:
+            label = is_en ? "Shield" : "Khiên";
+            toggle_type = "radio";
+            checked = ic_shield;
+            break;
         /* Action items */
         case 10:
             label = is_en ? "Clipboard converter..." : "Chuyển mã Clipboard...";
@@ -2286,7 +2592,7 @@ static GVariant *sni_build_menu_node(gint id, gboolean include_children) {
     static const gint cs_ids[]   = { 31, 32, 33, 34 };
     static const gint opt_ids[]  = { 41, 42, 43, 44, 45 };
     static const gint out_ids[]  = { 51, 52, 53 };
-    static const gint ic_ids[]   = { 61, 62, 66, 67, 63, 64, 65 };
+    static const gint ic_ids[]   = { 61, 62, 66, 67, 68, 63, 64, 65 };
 
     const gint *child_ids = NULL;
     size_t child_count = 0;
@@ -2473,6 +2779,10 @@ static void on_dbusmenu_method_call(GDBusConnection *conn, const gchar *sender, 
         g_dbus_method_invocation_return_value(invocation, g_variant_new("(aiai)", &b1, &b2));
         return;
     }
+    g_dbus_method_invocation_return_error(
+        invocation, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD,
+        "Unknown dbusmenu method: %s", method_name ? method_name : "(null)"
+    );
 }
 
 static GVariant *on_dbusmenu_get_property(GDBusConnection *conn, const gchar *sender, const gchar *object_path,
@@ -2703,6 +3013,10 @@ static void setup_config_monitors(void) {
 }
 
 static void ensure_live_ibus_socket(void) {
+    const gchar *wayland_disp = g_getenv("WAYLAND_DISPLAY");
+    if (!wayland_disp || wayland_disp[0] == '\0') {
+        return;
+    }
     const gchar *home = g_get_home_dir();
     if (!home) return;
     gchar *bus_dir = g_build_filename(home, ".config", "ibus", "bus", NULL);
@@ -2715,24 +3029,57 @@ static void ensure_live_ibus_socket(void) {
     const gchar *entry = NULL;
     gchar *wayland_file = NULL;
     gchar *x11_file = NULL;
+    gchar *live_addr = NULL;
     while ((entry = g_dir_read_name(dir)) != NULL) {
-        if (strstr(entry, "-unix-wayland-") != NULL) {
-            g_free(wayland_file);
-            wayland_file = g_build_filename(bus_dir, entry, NULL);
-            const char *dash = strchr(entry, '-');
-            if (dash) {
-                gchar *mid = g_strndup(entry, (gsize)(dash - entry));
-                gchar *x11_name = g_strdup_printf("%s-unix-0", mid);
-                g_free(x11_file);
-                x11_file = g_build_filename(bus_dir, x11_name, NULL);
-                g_free(x11_name);
-                g_free(mid);
+        if (strstr(entry, "-unix-wayland-") == NULL) continue;
+        gchar *cand = g_build_filename(bus_dir, entry, NULL);
+        if (!g_file_test(cand, G_FILE_TEST_IS_REGULAR)) {
+            g_free(cand);
+            continue;
+        }
+        FILE *fp = fopen(cand, "r");
+        if (!fp) {
+            g_free(cand);
+            continue;
+        }
+        char line[512];
+        char addr[512] = {0};
+        long pid = 0;
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "IBUS_ADDRESS=", 13) == 0) {
+                snprintf(addr, sizeof(addr), "%s", line + 13);
+                size_t alen = strlen(addr);
+                while (alen > 0 && (addr[alen - 1] == '\n' || addr[alen - 1] == '\r')) {
+                    addr[--alen] = '\0';
+                }
+            } else if (strncmp(line, "IBUS_DAEMON_PID=", 16) == 0) {
+                pid = atol(line + 16);
             }
+        }
+        fclose(fp);
+
+        if (pid <= 0 || kill((pid_t)pid, 0) != 0) {
+            g_free(cand);
+            continue;
+        }
+
+        g_free(wayland_file);
+        wayland_file = cand;
+        g_free(live_addr);
+        live_addr = (addr[0] != '\0') ? g_strdup(addr) : NULL;
+        const char *dash = strchr(entry, '-');
+        if (dash) {
+            gchar *mid = g_strndup(entry, (gsize)(dash - entry));
+            gchar *x11_name = g_strdup_printf("%s-unix-0", mid);
+            g_free(x11_file);
+            x11_file = g_build_filename(bus_dir, x11_name, NULL);
+            g_free(x11_name);
+            g_free(mid);
         }
     }
     g_dir_close(dir);
 
-    if (wayland_file && g_file_test(wayland_file, G_FILE_TEST_IS_REGULAR)) {
+    if (wayland_file) {
         if (x11_file && !g_file_test(x11_file, G_FILE_TEST_IS_SYMLINK)) {
             unlink(x11_file);
             gchar *base_wf = g_path_get_basename(wayland_file);
@@ -2742,31 +3089,12 @@ static void ensure_live_ibus_socket(void) {
             g_free(base_wf);
         }
 
-        if (!g_getenv("IBUS_ADDRESS")) {
-            FILE *fp = fopen(wayland_file, "r");
-            if (fp) {
-                char line[512];
-                char addr[512] = {0};
-                long pid = 0;
-                while (fgets(line, sizeof(line), fp)) {
-                    if (strncmp(line, "IBUS_ADDRESS=", 13) == 0) {
-                        snprintf(addr, sizeof(addr), "%s", line + 13);
-                        size_t alen = strlen(addr);
-                        while (alen > 0 && (addr[alen - 1] == '\n' || addr[alen - 1] == '\r')) {
-                            addr[--alen] = '\0';
-                        }
-                    } else if (strncmp(line, "IBUS_DAEMON_PID=", 16) == 0) {
-                        pid = atol(line + 16);
-                    }
-                }
-                fclose(fp);
-                if (addr[0] != '\0' && (pid <= 0 || kill((pid_t)pid, 0) == 0)) {
-                    g_setenv("IBUS_ADDRESS", addr, TRUE);
-                }
-            }
+        if (!g_getenv("IBUS_ADDRESS") && live_addr) {
+            g_setenv("IBUS_ADDRESS", live_addr, TRUE);
         }
     }
 
+    g_free(live_addr);
     g_free(wayland_file);
     g_free(x11_file);
     g_free(bus_dir);

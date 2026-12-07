@@ -178,6 +178,7 @@ class DistroAdapter:
                 ["pkg-config", "--cflags", "--libs", "ibus-1.0", "glib-2.0", "gobject-2.0", "gio-2.0"],
                 capture_output=True,
                 text=True,
+                timeout=5,
             )
             if res_full.returncode == 0:
                 for t in res_full.stdout.strip().split():
@@ -191,6 +192,7 @@ class DistroAdapter:
                 ["pkg-config", "--cflags", "--libs", "glib-2.0", "gobject-2.0", "gio-2.0"],
                 capture_output=True,
                 text=True,
+                timeout=5,
             )
             if res_glib.returncode == 0:
                 for t in res_glib.stdout.strip().split():
@@ -320,14 +322,18 @@ class DistroAdapter:
             capi_src,
             "-o", tmp_so,
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if res.returncode != 0 or not os.path.isfile(tmp_so):
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+        except subprocess.TimeoutExpired:
+            res = None
+        if res is None or res.returncode != 0 or not os.path.isfile(tmp_so):
             try:
                 if os.path.exists(tmp_so):
                     os.remove(tmp_so)
             except OSError:
                 pass
-            return False, f"Failed to compile libLotusKeyCAPI.so: {res.stderr.strip()}"
+            err_msg = "Compilation timed out after 60s" if res is None else res.stderr.strip()
+            return False, f"Failed to compile libLotusKeyCAPI.so: {err_msg}"
 
         os.chmod(tmp_so, 0o755)
         os.replace(tmp_so, so_path)
@@ -438,6 +444,14 @@ class DistroAdapter:
         asset_icon = os.path.join(base_dir, "assets", fname)
         if os.path.exists(asset_icon):
             return asset_icon
+        alt_name = "lotus-key-vn.svg" if active else ("lotus-key-uk.svg" if (flag_variant or "").lower() == "uk" else "lotus-key-us.svg")
+        for icons_dir in (
+            "/usr/share/lotuskey/icons",
+            os.path.join(base_dir, "icons"),
+        ):
+            icon_cand = os.path.join(icons_dir, alt_name)
+            if os.path.exists(icon_cand):
+                return icon_cand
         return cls.get_icon_path(active=active)
 
     @classmethod
@@ -455,5 +469,13 @@ class DistroAdapter:
         asset_icon = os.path.join(base_dir, "assets", fname)
         if os.path.exists(asset_icon):
             return asset_icon
+        alt_name = "lotus-key.svg" if active else "lotus-key-e.svg"
+        for icons_dir in (
+            "/usr/share/lotuskey/icons",
+            os.path.join(base_dir, "icons"),
+        ):
+            icon_cand = os.path.join(icons_dir, alt_name)
+            if os.path.exists(icon_cand):
+                return icon_cand
         return "input-keyboard"
 

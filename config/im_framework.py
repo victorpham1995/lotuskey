@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LotusKey - Multi-Framework Linux Input Method Adapte
+LotusKey - Multi-Framework Linux Input Method Adapter
 Supports:
   1. IBus (GNOME, Cinnamon, Budgie, MATE, Unity, XFCE)
   2. Fcitx5 (KDE Plasma, Hyprland, Sway, Cosmic, LXQt, XFCE)
@@ -12,11 +12,13 @@ try:
     import fcntl
 except ImportError:
     fcntl = None
+import ast
 import glob
 import os
 import platform
 import shutil
 import subprocess
+import tempfile
 import time
 from typing import Dict, Any, List
 from config.distro_adapter import DistroAdapter
@@ -208,9 +210,22 @@ def resolve_effective_framework(preferred: str = "auto") -> str:
     return "uinput"
 
 
+def _read_package_version() -> str:
+    ver_file = os.path.join(BASE_DIR, "packaging", "VERSION")
+    try:
+        with open(ver_file, "r", encoding="utf-8") as f:
+            ver = f.read().strip()
+        if ver:
+            return ver
+    except OSError:
+        pass
+    return "2.5.0"
+
+
 def generate_ibus_component_xml(engine_exec: str, setup_exec: str) -> str:
     """Generates IBus component XML dynamically without hardcoded developer paths."""
     icon_path = DistroAdapter.get_status_icon_path(active=True, icon_style="flag", flag_variant="us")
+    version = _read_package_version()
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <!--
     LotusKey (ibus-LotusKey) - IBus Component Specification
@@ -219,7 +234,7 @@ def generate_ibus_component_xml(engine_exec: str, setup_exec: str) -> str:
 <component>
     <name>org.freedesktop.IBus.LotusKey</name>
     <description>LotusKey Vietnamese Input Method Engine</description>
-    <version>2.2.1</version>
+    <version>{version}</version>
     <author>Victor Pham</author>
     <homepage>https://github.com/victorpham1995/lotuskey</homepage>
     <license>MIT</license>
@@ -386,6 +401,10 @@ def sync_fcitx5_config(cfg: Dict[str, Any], macros: List[Dict[str, str]] = None)
             )
             with open(profile_path, "w", encoding="utf-8") as f:
                 f.write(profile_content)
+            try:
+                os.chmod(profile_path, 0o600)
+            except OSError:
+                pass
 
         # Sync macros to Fcitx5 lotus-macro.conf if provided
         if macros is not None:
@@ -407,17 +426,20 @@ def sync_fcitx5_config(cfg: Dict[str, Any], macros: List[Dict[str, str]] = None)
         if _is_process_running("fcitx5") and shutil.which("fcitx5-remote"):
             subprocess.run(
                 ["fcitx5-remote", "-r"],
-                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=2,
             )
             if cfg.get("enabled", True):
                 subprocess.run(
                     ["fcitx5-remote", "-s", addon_name],
-                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=2,
                 )
             else:
                 subprocess.run(
                     ["fcitx5-remote", "-c"],
-                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=2,
                 )
         return True
     except Exception as e:
@@ -581,7 +603,13 @@ def _ensure_ibus_engine_started() -> bool:
         if os.path.isfile(eng_bin) and os.access(eng_bin, os.X_OK):
             env_clean = os.environ.copy()
             env_clean.pop("IBUS_ADDRESS", None)
-            subprocess.Popen([eng_bin, "--ibus"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env_clean)
+            subprocess.Popen(
+                [eng_bin, "--ibus"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=env_clean,
+                start_new_session=True,
+            )
             deadline = time.monotonic() + 1.0
             while time.monotonic() < deadline:
                 if _is_process_running("ibus-engine-lot"):
@@ -604,12 +632,29 @@ def _sync_gnome_ibus_engine(target_engine: str) -> None:
         except Exception:
             pass
         if not curr_sources.startswith(desired_prefix):
+            sources_list = []
+            if curr_sources:
+                try:
+                    parsed = ast.literal_eval(curr_sources)
+                    if isinstance(parsed, (list, tuple)):
+                        for entry in parsed:
+                            if (isinstance(entry, (list, tuple)) and len(entry) == 2
+                                    and isinstance(entry[0], str) and isinstance(entry[1], str)):
+                                if entry[0] == "ibus" and entry[1] in ("lotuskey", "lotuskey-vni"):
+                                    continue
+                                sources_list.append((entry[0], entry[1]))
+                except (ValueError, SyntaxError):
+                    sources_list = []
+            if not any(kind == "xkb" for kind, _ in sources_list):
+                sources_list.append(("xkb", "us"))
+            new_sources = [("ibus", target_engine)] + sources_list
+            serialized = repr(new_sources)
             subprocess.run(
-                ["gsettings", "set", "org.gnome.desktop.input-sources", "sources", f"[('ibus', '{target_engine}'), ('xkb', 'us')]"],
+                ["gsettings", "set", "org.gnome.desktop.input-sources", "sources", serialized],
                 check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
             subprocess.run(
-                ["gsettings", "set", "org.gnome.desktop.input-sources", "mru-sources", f"[('ibus', '{target_engine}'), ('xkb', 'us')]"],
+                ["gsettings", "set", "org.gnome.desktop.input-sources", "mru-sources", serialized],
                 check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
             )
     if shutil.which("ibus"):
@@ -1026,7 +1071,9 @@ def check_and_heal_lotuskey(
             macros = load_macros()
 
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    lock_path = f"/tmp/lotuskey-heal-{uid}.lock"
+    rt_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+    lock_dir = rt_dir if (rt_dir and os.path.isdir(rt_dir) and os.access(rt_dir, os.W_OK)) else tempfile.gettempdir()
+    lock_path = os.path.join(lock_dir, f"lotuskey-heal-{uid}.lock")
     lock_fd = None
     if fcntl is not None:
         try:

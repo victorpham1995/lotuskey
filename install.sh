@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$SCRIPT_DIR"
@@ -24,20 +24,21 @@ mkdir -p bin lib include src
 
 # 1. Verify environment, install SVG icons & check C-ABI library
 echo "[1/6] Checking system environment and C-ABI library..."
-python3 -c "
+python3 - "$ROOT_DIR" <<'PY'
 import sys
-sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapte
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
+from config.distro_adapter import DistroAdapter
 
 d = DistroAdapter.detect_distro()
-print(f\" -> Distro: {d['name']} ({d['arch']}) | Family: {str(d['family']).upper()} | Package Manager: {d['pkg_manager']}\")
-DistroAdapter.install_user_icons('$ROOT_DIR')
+print(f" -> Distro: {d['name']} ({d['arch']}) | Family: {str(d['family']).upper()} | Package Manager: {d['pkg_manager']}")
+DistroAdapter.install_user_icons(root_dir)
 
-ok, msg = DistroAdapter.ensure_capi_library('$ROOT_DIR')
-print(f' -> Core Library: {msg}')
+ok, msg = DistroAdapter.ensure_capi_library(root_dir)
+print(f" -> Core Library: {msg}")
 if not ok:
     sys.exit(1)
-"
+PY
 
 ln -sf libLotusKeyCAPI.so "$ROOT_DIR/lib/libLotusKeyCAPI.so.0"
 
@@ -48,16 +49,18 @@ if ! command -v "$CC_BIN" >/dev/null 2>&1; then
     CC_BIN="cc"
 fi
 
-HAVE_PREBUILT="$(python3 -c "
+HAVE_PREBUILT="$(python3 - "$ROOT_DIR" <<'PY'
 import sys
-sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapte
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
+from config.distro_adapter import DistroAdapter
 ok = (
-    DistroAdapter.check_binary_arch_compatible('$ROOT_DIR/bin/ibus-engine-lotuskey')
-    and DistroAdapter.check_binary_arch_compatible('$ROOT_DIR/bin/lotuskey-uinput')
+    DistroAdapter.check_binary_arch_compatible(f"{root_dir}/bin/ibus-engine-lotuskey")
+    and DistroAdapter.check_binary_arch_compatible(f"{root_dir}/bin/lotuskey-uinput")
 )
 print('1' if ok else '0')
-")"
+PY
+)"
 HAVE_DEV_HEADERS=0
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists glib-2.0 gobject-2.0 gio-2.0 2>/dev/null; then
     HAVE_DEV_HEADERS=1
@@ -66,21 +69,25 @@ if [ "$HAVE_PREBUILT" = "1" ] && { [ "${LOTUSKEY_PREBUILT:-0}" = "1" ] || ! comm
     echo " -> Using prebuilt binaries (no compilation needed)"
 else
 
-IBUS_CFLAGS_ARR=($(python3 -c "
+mapfile -t IBUS_CFLAGS_ARR < <(python3 - "$ROOT_DIR" <<'PY'
 import sys
-sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapte
-cflags, _ = DistroAdapter.get_ibus_build_flags('$ROOT_DIR')
-print(' '.join(cflags))
-"))
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
+from config.distro_adapter import DistroAdapter
+cflags, _ = DistroAdapter.get_ibus_build_flags(root_dir)
+print('\n'.join(cflags))
+PY
+)
 
-IBUS_LDFLAGS_ARR=($(python3 -c "
+mapfile -t IBUS_LDFLAGS_ARR < <(python3 - "$ROOT_DIR" <<'PY'
 import sys
-sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapte
-_, ldflags = DistroAdapter.get_ibus_build_flags('$ROOT_DIR')
-print(' '.join(ldflags))
-"))
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
+from config.distro_adapter import DistroAdapter
+_, ldflags = DistroAdapter.get_ibus_build_flags(root_dir)
+print('\n'.join(ldflags))
+PY
+)
 
 "$CC_BIN" -O2 -s -fno-ident -Wall -Wextra \
   -Wl,--build-id=none -Wl,-z,relro,-z,now \
@@ -145,20 +152,30 @@ for sys_xml in /usr/share/ibus/component/*.xml; do
     fi
 done
 
-ICON_PATH="$(python3 -c "
+ICON_PATH="$(python3 - "$ROOT_DIR" <<'PY'
 import sys, os
-sys.path.insert(0, '$ROOT_DIR')
-from config.distro_adapter import DistroAdapte
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
+from config.distro_adapter import DistroAdapter
 from config.im_framework import generate_ibus_component_xml
 xml_str = generate_ibus_component_xml(
-    '$ROOT_DIR/bin/ibus-engine-lotuskey',
-    '$ROOT_DIR/bin/lotuskey-setup'
+    f"{root_dir}/bin/ibus-engine-lotuskey",
+    f"{root_dir}/bin/lotuskey-setup",
 )
 comp_xml = os.path.expanduser('~/.local/share/ibus/component/lotuskey.xml')
 with open(comp_xml, 'w', encoding='utf-8') as f:
     f.write(xml_str)
 print(DistroAdapter.get_icon_path(active=True))
-")"
+PY
+)"
+SETUP_EXEC="$(python3 - "$ROOT_DIR" <<'PY'
+import sys
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
+from config.config_manager import _quote_desktop_exec_arg
+print(_quote_desktop_exec_arg(f"{root_dir}/bin/lotuskey-setup"))
+PY
+)"
 
 mkdir -p ~/.local/share/applications
 cat << EOF > ~/.local/share/applications/lotuskey-setup.desktop
@@ -167,7 +184,7 @@ Name=LotusKey Settings
 Name[vi]=LotusKey - Cài đặt
 Comment=Vietnamese Input Method for Linux
 Comment[vi]=Bộ gõ tiếng Việt cho Linux
-Exec=$ROOT_DIR/bin/lotuskey-setup
+Exec=$SETUP_EXEC
 Icon=$ICON_PATH
 Terminal=false
 Type=Application
@@ -177,9 +194,10 @@ EOF
 
 # 5. Initialize config files, Macros & Multi-Framework Sync
 echo "[5/6] Initializing configuration and framework synchronization..."
-ACTIVE_BACKEND="$(python3 -c "
+ACTIVE_BACKEND="$(python3 - "$ROOT_DIR" <<'PY'
 import os, sys
-sys.path.insert(0, '$ROOT_DIR')
+root_dir = sys.argv[1]
+sys.path.insert(0, root_dir)
 from config.config_manager import load_config, save_config, load_macros
 from config.im_framework import apply_framework_config, resolve_effective_framework, write_im_environment_profile
 cfg = load_config()
@@ -192,7 +210,8 @@ if os.environ.get('LOTUSKEY_NO_DAEMON') == '1':
 else:
     eff = apply_framework_config(cfg, macros, switch_daemon=False)
 print(eff)
-")"
+PY
+)"
 echo " -> Active input backend: ${ACTIVE_BACKEND^^}"
 
 # 6. Update IBus Registry cache & Active IM Backend
@@ -224,21 +243,21 @@ if [ "${LOTUSKEY_NO_DAEMON:-0}" != "1" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:
         fi
         sleep 1.5
 
-        python3 -c "
+        python3 - "$ROOT_DIR" <<'PY' 2>/dev/null || true
 import sys
-sys.path.insert(0, '$ROOT_DIR')
+sys.path.insert(0, sys.argv[1])
 from config.im_framework import sync_ibus_wayland_socket
 sync_ibus_wayland_socket()
-" 2>/dev/null || true
+PY
 
         if command -v ibus >/dev/null 2>&1 && pgrep -x ibus-daemon >/dev/null 2>&1; then
             for _ in 1 2 3 4 5; do
-                python3 -c "
+                python3 - "$ROOT_DIR" <<'PY' 2>/dev/null || true
 import sys
-sys.path.insert(0, '$ROOT_DIR')
+sys.path.insert(0, sys.argv[1])
 from config.im_framework import sync_ibus_wayland_socket
 sync_ibus_wayland_socket()
-" 2>/dev/null || true
+PY
                 if timeout 2 ibus engine lotuskey 2>/dev/null; then
                     break
                 fi

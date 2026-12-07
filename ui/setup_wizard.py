@@ -29,7 +29,13 @@ _SETUP_BIN    = os.path.join(_PREFIX, "bin", "lotuskey-setup") if _INSTALLED els
 _MENU_BIN     = os.path.join(_PREFIX, "bin", "lotuskey-menu")  if _INSTALLED else os.path.join(BASE_DIR, "bin", "lotuskey-menu")
 _COMP_XML_SRC = os.path.join(_PREFIX, "share", "ibus", "component", "lotuskey.xml") if _INSTALLED else os.path.join(BASE_DIR, "engine", "lotuskey.xml")
 
-from config.config_manager import load_config, save_config, load_macros, set_autostart
+from config.config_manager import (
+    load_config,
+    save_config,
+    load_macros,
+    set_autostart,
+    _quote_desktop_exec_arg,
+)
 from config.distro_adapter import DistroAdapter
 from config.im_framework import (
     detect_installed_frameworks,
@@ -432,7 +438,7 @@ def run_installation_step(step_idx, emit_log, autostart=True):
                     "Name[vi]=Lotus Key - Cài đặt\n"
                     "Comment=Vietnamese Input Method for Linux\n"
                     "Comment[vi]=Bộ gõ tiếng Việt cho Linux\n"
-                    f"Exec={setup_src}\n"
+                    f"Exec={_quote_desktop_exec_arg(setup_src)}\n"
                     f"Icon={icon_path}\n"
                     "Terminal=false\n"
                     "Type=Application\n"
@@ -465,9 +471,9 @@ def run_installation_step(step_idx, emit_log, autostart=True):
             else:
                 eff = apply_framework_config(cfg, macros, switch_daemon=False)
                 if eff == "ibus" and shutil.which("ibus") and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-                    subprocess.run(["ibus", "restart"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["ibus", "restart"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
                     time.sleep(1.0)
-                    subprocess.run(["ibus", "engine", "lotuskey"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run(["ibus", "engine", "lotuskey"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
             emit_log(f"[OK] LotusKey activated (Backend: {eff.upper()}).")
             return True
 
@@ -475,6 +481,23 @@ def run_installation_step(step_idx, emit_log, autostart=True):
         emit_log(f"[ERR] {e}")
         return False
     return False
+
+
+def _launch_settings_panel() -> None:
+    """Starts LotusKey settings UI safely without leaking child FD/session."""
+    if os.path.isfile(_SETUP_BIN) and os.access(_SETUP_BIN, os.X_OK):
+        cmd = [_SETUP_BIN]
+    else:
+        cmd = [sys.executable, os.path.join(BASE_DIR, "ui", "setup_panel.py")]
+    try:
+        subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
 
 
 def run_silent_setup():
@@ -513,7 +536,7 @@ def run_silent_setup():
         print(tr(lang, "wiz_finish_head"))
         print("=" * 64)
         if "--open-settings" in sys.argv and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-            subprocess.Popen([_SETUP_BIN])
+            _launch_settings_panel()
         return 0
     return 1
 
@@ -894,7 +917,7 @@ class SetupWizard(Gtk.Window):
     def _on_next_clicked(self, widget):
         if self.current_page == 3:
             if self.chk_open_config_finish.get_active():
-                subprocess.Popen([_SETUP_BIN])
+                _launch_settings_panel()
             self.close()
             return
 

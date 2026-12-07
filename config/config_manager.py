@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LotusKey - Configuration Manage
+LotusKey - Configuration Manager
 Manages config.json, config.env, macros.conf, autostart entries,
 macro import/export (UniKey/EVKey .txt & .json), and bidirectional charset conversion.
 """
 import json
 import os
+import tempfile
 import unicodedata
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from config.im_framework import resolve_effective_framework, get_uinput_binary
 
@@ -45,6 +46,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "macro_enabled": True,
     "macro_in_off_mode": False,
     "auto_capitalize_macro": True,
+    "macro_trigger_mode": "auto",     # "auto", "hotkey"
+    "macro_trigger_key": "Tab",       # e.g. "Tab", "Ctrl+Space", "Shift+Space", "Alt+Space", "F2"
     "per_app_remember": True,
     "auto_disable_url_bar": True,
     "compact_mode": True,
@@ -133,6 +136,55 @@ def _secure_file(path: str) -> None:
         pass
 
 
+def _atomic_write_text(path: str, content: str, mode: int = 0o600) -> None:
+    """Atomically writes UTF-8 text to *path* via temp file + os.replace."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent,
+            prefix=f".{os.path.basename(path)}.tmp.",
+            delete=False,
+        ) as f:
+            tmp_path = f.name
+            f.write(content)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        try:
+            os.chmod(tmp_path, mode)
+        except OSError:
+            pass
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _quote_desktop_exec_arg(arg: str) -> str:
+    """Quotes an executable path or argument according to FreeDesktop Exec spec."""
+    if not arg:
+        return '""'
+    if any(ch in arg for ch in (' ', '\t', '"', '\\', '$', '`', ';', '&', '|', '<', '>', '(', ')')):
+        escaped = (
+            arg.replace('\\', '\\\\')
+               .replace('"', '\\"')
+               .replace('$', '\\$')
+               .replace('`', '\\`')
+        )
+        return f'"{escaped}"'
+    return arg
+
+
 def is_autostart_enabled() -> bool:
     if os.path.exists(AUTOSTART_FILE):
         try:
@@ -169,13 +221,13 @@ def set_autostart(enabled: bool, preferred_framework: str = "auto") -> None:
             autostart_bin = get_autostart_binary()
 
             if autostart_bin:
-                engine_exec = autostart_bin
+                engine_exec = _quote_desktop_exec_arg(autostart_bin)
                 comment = f"LotusKey Vietnamese Input ({effective.upper()})"
             elif effective == "fcitx5":
                 engine_exec = "fcitx5 -d"
                 comment = "LotusKey Vietnamese Input (Fcitx5)"
             elif effective == "uinput":
-                engine_exec = f"{get_uinput_binary()} --daemon"
+                engine_exec = f"{_quote_desktop_exec_arg(get_uinput_binary())} --daemon"
                 comment = "LotusKey Vietnamese Input (UInput)"
             else:
                 local_engine = os.path.join(base_dir, "bin", "ibus-engine-lotuskey")
@@ -185,7 +237,7 @@ def set_autostart(enabled: bool, preferred_framework: str = "auto") -> None:
                     local_engine if os.path.exists(local_engine)
                     else (prefix_engine if os.path.exists(prefix_engine) else sys_engine)
                 )
-                engine_exec = f"{bin_path} --ibus"
+                engine_exec = f"{_quote_desktop_exec_arg(bin_path)} --ibus"
                 comment = "LotusKey Vietnamese Input (IBus)"
 
             from config.distro_adapter import DistroAdapter
@@ -203,8 +255,7 @@ def set_autostart(enabled: bool, preferred_framework: str = "auto") -> None:
                 "NoDisplay=false\n"
                 "X-GNOME-Autostart-enabled=true\n"
             )
-            with open(AUTOSTART_FILE, "w", encoding="utf-8") as f:
-                f.write(content)
+            _atomic_write_text(AUTOSTART_FILE, content, mode=0o644)
         else:
             if os.path.exists("/etc/xdg/autostart/lotuskey.desktop"):
                 content = (
@@ -214,8 +265,7 @@ def set_autostart(enabled: bool, preferred_framework: str = "auto") -> None:
                     "Hidden=true\n"
                     "X-GNOME-Autostart-enabled=false\n"
                 )
-                with open(AUTOSTART_FILE, "w", encoding="utf-8") as f:
-                    f.write(content)
+                _atomic_write_text(AUTOSTART_FILE, content, mode=0o644)
             elif os.path.exists(AUTOSTART_FILE):
                 os.remove(AUTOSTART_FILE)
     except OSError:
@@ -252,17 +302,18 @@ def load_macros() -> List[Dict[str, str]]:
 def save_macros(macros: List[Dict[str, str]]) -> bool:
     try:
         _secure_dir(CONFIG_DIR)
-        with open(MACROS_JSON_FILE, "w", encoding="utf-8") as f:
-            json.dump(macros, f, indent=4, ensure_ascii=False)
-        _secure_file(MACROS_JSON_FILE)
-        with open(MACROS_CONF_FILE, "w", encoding="utf-8") as f:
-            f.write("# LotusKey Macros (key=value)\n")
-            for item in macros:
-                k = str(item.get("key", "")).strip()
-                v = str(item.get("value", "")).strip()
-                if k and v and "=" not in k:
-                    f.write(f"{k}={v}\n")
-        _secure_file(MACROS_CONF_FILE)
+        _atomic_write_text(
+            MACROS_JSON_FILE,
+            json.dumps(macros, indent=4, ensure_ascii=False),
+            mode=0o600,
+        )
+        conf_lines = ["# LotusKey Macros (key=value)\n"]
+        for item in macros:
+            k = str(item.get("key", "")).strip()
+            v = str(item.get("value", "")).strip()
+            if k and v and "=" not in k:
+                conf_lines.append(f"{k}={v}\n")
+        _atomic_write_text(MACROS_CONF_FILE, "".join(conf_lines), mode=0o600)
         return True
     except OSError:
         return False
@@ -281,8 +332,12 @@ def import_macros_from_file(filepath: str, existing_macros: List[Dict[str, str]]
 
     new_items: List[Dict[str, str]] = []
     try:
+        if os.path.getsize(filepath) > 1024 * 1024:
+            return merged
         with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-            raw = f.read()
+            raw = f.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            return merged
 
         stripped = raw.strip()
         if stripped.startswith("["):
@@ -452,6 +507,23 @@ def convert_vietnamese_text(
         nfc_text = nfc_text.lower()
     elif c_mode == "title":
         nfc_text = nfc_text.title()
+    elif c_mode in ("capitalize_first", "sentence"):
+        low = nfc_text.lower()
+        out_sent: List[str] = []
+        cap_next = True
+        for ch in low:
+            if cap_next and ch.isalpha():
+                out_sent.append(ch.upper())
+                cap_next = False
+            else:
+                out_sent.append(ch)
+                if ch in ".!?\n\r":
+                    cap_next = True
+                elif ch.isdigit():
+                    cap_next = False
+                elif ch not in " \t\"'([":
+                    cap_next = False
+        nfc_text = "".join(out_sent)
 
     # Step 3: Encode from Unicode NFC to destination charset
     if dst == "unicode":
@@ -519,6 +591,184 @@ def _normalize_special_cases(value: Any) -> Dict[str, Any]:
     return normalized
 
 
+LOTUS_MOD_CTRL = 1 << 0
+LOTUS_MOD_ALT = 1 << 1
+LOTUS_MOD_SHIFT = 1 << 2
+
+_HOTKEY_VK_NAMES: Dict[int, str] = {
+    0x09: "Tab",
+    0x0D: "Enter",
+    0x20: "Space",
+    0x2D: "Insert",
+    0x13: "Pause",
+    0xC0: "`",
+    0xBA: ";",
+    0xDE: "'",
+    0xBF: "/",
+    0xDC: "\\",
+    0xDB: "[",
+    0xDD: "]",
+    0xBC: ",",
+    0xBE: ".",
+    0xBD: "-",
+    0xBB: "=",
+    **{0x70 + i: f"F{i + 1}" for i in range(12)},
+    **{ord(c): c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
+}
+
+_HOTKEY_TOKEN_TO_VK: Dict[str, int] = {
+    "tab": 0x09,
+    "enter": 0x0D,
+    "return": 0x0D,
+    "space": 0x20,
+    "spc": 0x20,
+    "insert": 0x2D,
+    "ins": 0x2D,
+    "pause": 0x13,
+    "break": 0x13,
+    "`": 0xC0,
+    ";": 0xBA,
+    "'": 0xDE,
+    "/": 0xBF,
+    "\\": 0xDC,
+    "[": 0xDB,
+    "]": 0xDD,
+    ",": 0xBC,
+    ".": 0xBE,
+    "-": 0xBD,
+    "=": 0xBB,
+    **{f"f{i + 1}": 0x70 + i for i in range(12)},
+    **{c.lower(): ord(c) for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
+}
+
+_SAFE_SINGLE_HOTKEY_VKS = frozenset({
+    0x09, 0x0D, 0x20, 0x2D, 0x13,
+    0xC0, 0xBA, 0xDE, 0xBF, 0xDC, 0xDB, 0xDD,
+    *range(0x70, 0x7C),
+})
+
+_EDIT_NAV_HOTKEY_VKS = frozenset({
+    0x08, 0x2E, 0x1B, 0x14, 0x90, 0x91,
+    *range(0x21, 0x29),
+})
+
+
+def normalize_macro_trigger_mode(value: Any) -> str:
+    """Normalize macro trigger mode string to 'auto' or 'hotkey'."""
+    s = str(value or "auto").lower().strip()
+    return "hotkey" if "hotkey" in s else "auto"
+
+
+def vk_to_hotkey_name(vk_code: int) -> str:
+    """Return canonical key name for a portable hotkey VK code, or '' if unsupported."""
+    return _HOTKEY_VK_NAMES.get(vk_code, "")
+
+
+def format_macro_hotkey(mods: int, vk_code: int, sep: str = "+") -> str:
+    """Format modifier mask and portable VK code into canonical/display string."""
+    key_name = vk_to_hotkey_name(vk_code)
+    if not key_name:
+        return ""
+    parts: List[str] = []
+    if mods & LOTUS_MOD_CTRL:
+        parts.append("Ctrl")
+    if mods & LOTUS_MOD_ALT:
+        parts.append("Alt")
+    if mods & LOTUS_MOD_SHIFT:
+        parts.append("Shift")
+    parts.append(key_name)
+    return sep.join(parts)
+
+
+def format_macro_hotkey_display(mods: int, vk_code: int) -> str:
+    """Format modifier mask and portable VK code for UI display ('Ctrl + Space')."""
+    return format_macro_hotkey(mods, vk_code, sep=" + ")
+
+
+def validate_macro_hotkey(
+    mods: int, vk_code: int, win_held: bool = False
+) -> Tuple[str, str]:
+    """
+    Validate a macro trigger hotkey mirroring core/lotus_engine_rules.c.
+    Returns (status, i18n_key) where status is 'ok', 'warn', or 'error'.
+    """
+    if win_held or vk_code in (0x5B, 0x5C):
+        return ("error", "err_hotkey_os_reserved")
+    if (mods & LOTUS_MOD_ALT) and vk_code in (0x09, 0x73):
+        return ("error", "err_hotkey_os_reserved")
+    if vk_code in _EDIT_NAV_HOTKEY_VKS:
+        return ("error", "err_hotkey_edit_nav")
+
+    norm_mods = mods & (LOTUS_MOD_CTRL | LOTUS_MOD_ALT | LOTUS_MOD_SHIFT)
+    has_ctrl_or_alt = (norm_mods & (LOTUS_MOD_CTRL | LOTUS_MOD_ALT)) != 0
+    is_alnum = (ord("A") <= vk_code <= ord("Z")) or (ord("0") <= vk_code <= ord("9"))
+
+    if not has_ctrl_or_alt and is_alnum:
+        return ("error", "err_hotkey_plain_alnum")
+
+    if not has_ctrl_or_alt and vk_code not in _SAFE_SINGLE_HOTKEY_VKS:
+        return ("error", "err_hotkey_invalid")
+
+    if not vk_to_hotkey_name(vk_code):
+        return ("error", "err_hotkey_invalid")
+
+    if norm_mods == LOTUS_MOD_CTRL and vk_code in (
+        ord("C"), ord("V"), ord("X"), ord("Z"), ord("A")
+    ):
+        return ("warn", "warn_hotkey_overlap")
+    if (
+        (norm_mods == LOTUS_MOD_SHIFT and vk_code == 0x20)
+        or (norm_mods == LOTUS_MOD_ALT and vk_code == ord("Z"))
+        or (norm_mods == 0 and vk_code == 0x20)
+    ):
+        return ("warn", "warn_hotkey_overlap")
+
+    return ("ok", "")
+
+
+def parse_macro_hotkey(raw: Any) -> Optional[Tuple[int, int, str]]:
+    """Parse a hotkey string (e.g. 'Ctrl + Space') into (mods, vk_code, canonical)."""
+    if not isinstance(raw, str):
+        return None
+    mods = 0
+    vk = 0
+    for part in raw.split("+"):
+        tok = part.strip()
+        if not tok:
+            continue
+        low = tok.lower()
+        if low in ("ctrl", "control"):
+            mods |= LOTUS_MOD_CTRL
+        elif low == "alt":
+            mods |= LOTUS_MOD_ALT
+        elif low == "shift":
+            mods |= LOTUS_MOD_SHIFT
+        elif low in ("win", "meta", "super"):
+            return None
+        else:
+            parsed_vk = _HOTKEY_TOKEN_TO_VK.get(low, 0)
+            if parsed_vk == 0 or vk != 0:
+                return None
+            vk = parsed_vk
+    if vk == 0:
+        return None
+    status, _ = validate_macro_hotkey(mods, vk, win_held=False)
+    if status not in ("ok", "warn"):
+        return None
+    canonical = format_macro_hotkey(mods, vk)
+    if not canonical:
+        return None
+    return (mods, vk, canonical)
+
+
+def normalize_macro_hotkey(raw: Any, fallback: str = "Tab") -> str:
+    """Normalize a macro hotkey string to canonical form, or return fallback."""
+    parsed = parse_macro_hotkey(raw)
+    if parsed is not None:
+        return parsed[2]
+    return fallback
+
+
 def _normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if cfg.get("ui_lang") not in ("vi", "en"):
         cfg["ui_lang"] = "vi"
@@ -550,6 +800,12 @@ def _normalize_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     cfg["sound_enabled"] = _parse_bool(cfg.get("sound_enabled"), True)
     cfg["run_as_admin"] = _parse_bool(cfg.get("run_as_admin"), False)
     cfg["special_cases"] = _normalize_special_cases(cfg.get("special_cases"))
+    cfg["macro_trigger_mode"] = normalize_macro_trigger_mode(
+        cfg.get("macro_trigger_mode", "auto")
+    )
+    cfg["macro_trigger_key"] = normalize_macro_hotkey(
+        cfg.get("macro_trigger_key", "Tab"), fallback="Tab"
+    )
 
     try:
         cs_val = int(cfg.get("charset", 0))
@@ -609,6 +865,12 @@ def _parse_env_file() -> Dict[str, Any]:
                     cfg_updates["macro_in_off_mode"] = (v.lower() in ("true", "1"))
                 elif k == "AUTO_CAPITALIZE_MACRO":
                     cfg_updates["auto_capitalize_macro"] = (v.lower() not in ("false", "0"))
+                elif k == "MACRO_TRIGGER_MODE":
+                    cfg_updates["macro_trigger_mode"] = normalize_macro_trigger_mode(v)
+                elif k == "MACRO_TRIGGER_KEY":
+                    norm_hk = normalize_macro_hotkey(v, fallback="")
+                    if norm_hk:
+                        cfg_updates["macro_trigger_key"] = norm_hk
                 elif k == "PER_APP_REMEMBER":
                     cfg_updates["per_app_remember"] = (v.lower() not in ("false", "0"))
                 elif k == "AUTO_DISABLE_URL_BAR":
@@ -693,13 +955,15 @@ def load_config() -> Dict[str, Any]:
         try:
             env_mtime = os.path.getmtime(CONFIG_ENV_FILE)
             json_mtime = os.path.getmtime(CONFIG_FILE) if os.path.exists(CONFIG_FILE) else 0
-            if env_mtime > json_mtime:
+            if env_mtime >= json_mtime:
                 env_updates = _parse_env_file()
                 cfg.update(env_updates)
                 _normalize_config(cfg)
-                with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=4, ensure_ascii=False)
-                _secure_file(CONFIG_FILE)
+                _atomic_write_text(
+                    CONFIG_FILE,
+                    json.dumps(cfg, indent=4, ensure_ascii=False),
+                    mode=0o600,
+                )
         except OSError:
             pass
 
@@ -741,43 +1005,52 @@ def _write_env_file(cfg: Dict[str, Any]) -> None:
         ime_uwp = _parse_bool(cfg.get("ime_uwp"), False)
         sound_enabled = _parse_bool(cfg.get("sound_enabled"), True)
         run_as_admin = _parse_bool(cfg.get("run_as_admin"), False)
-        with open(CONFIG_ENV_FILE, "w", encoding="utf-8") as f:
-            f.write(f'ENABLED="{"true" if cfg.get("enabled", True) else "false"}"\n')
-            f.write(f'UI_LANG="{ui_lang}"\n')
-            f.write(f'INPUT_METHOD="{im_name}"\n')
-            f.write(f'GRAMMAR_PROFILE="{"sen_flex" if cfg.get("free_tone_marking", True) else "classic"}"\n')
-            f.write(f'SMART_BILINGUAL="{"true" if cfg.get("auto_correct", True) else "false"}"\n')
-            f.write(f'MODERN_ORTHOGRAPHY="{"true" if cfg.get("modern_tone_style", True) else "false"}"\n')
-            f.write(f'QUICK_TELEX="{"true" if cfg.get("quick_telex", False) else "false"}"\n')
-            f.write(f'PREEDIT_UNDERLINE="{"true" if cfg.get("preedit_underline", False) else "false"}"\n')
-            f.write(f'MODE_MENU_KEY="{cfg.get("mode_menu_key", "grave")}"\n')
-            f.write(f'TOGGLE_KEY="{cfg.get("toggle_key", "Both")}"\n')
-            f.write(f'W2U="{"true" if cfg.get("w2u", True) else "false"}"\n')
-            f.write(f'BRACKET_TRANSFORM="{"true" if cfg.get("bracket_transform", True) else "false"}"\n')
-            f.write(f'MACRO_ENABLED="{"true" if cfg.get("macro_enabled", True) else "false"}"\n')
-            f.write(f'MACRO_IN_OFF_MODE="{"true" if cfg.get("macro_in_off_mode", False) else "false"}"\n')
-            f.write(f'AUTO_CAPITALIZE_MACRO="{"true" if cfg.get("auto_capitalize_macro", True) else "false"}"\n')
-            f.write(f'PER_APP_REMEMBER="{"true" if cfg.get("per_app_remember", True) else "false"}"\n')
-            f.write(f'AUTO_DISABLE_URL_BAR="{"true" if cfg.get("auto_disable_url_bar", True) else "false"}"\n')
-            f.write(f'COMPACT_MODE="{"true" if cfg.get("compact_mode", True) else "false"}"\n')
-            f.write(f'OUTPUT_MODE="{cfg.get("output_mode", "preedit")}"\n')
-            f.write(f'IM_FRAMEWORK="{cfg.get("im_framework", "auto")}"\n')
-            f.write(f'CHARSET="{cfg.get("charset", 0)}"\n')
-            f.write(f'AUTOSTART="{"true" if cfg.get("autostart", True) else "false"}"\n')
-            f.write(f'ICON_STYLE="{icon_style}"\n')
-            f.write(f'FLAG_VARIANT="{flag_variant}"\n')
-            f.write(f'RESTORE_KEY="{restore_key}"\n')
-            f.write(f'THEME="{theme}"\n')
-            f.write(f'ACCENT_SOURCE="{accent_source}"\n')
-            f.write(f'ACCENT_CUSTOM_HEX="{accent_custom_hex}"\n')
-            f.write(f'SURFACE_STYLE="{surface_style}"\n')
-            f.write(f'TINT_BADGE_ICON="{"true" if tint_badge_icon else "false"}"\n')
-            f.write(f'USE_IME="{"true" if use_ime else "false"}"\n')
-            f.write(f'IME_BROWSER="{"true" if ime_browser else "false"}"\n')
-            f.write(f'IME_UWP="{"true" if ime_uwp else "false"}"\n')
-            f.write(f'SOUND_ENABLED="{"true" if sound_enabled else "false"}"\n')
-            f.write(f'RUN_AS_ADMIN="{"true" if run_as_admin else "false"}"\n')
-        _secure_file(CONFIG_ENV_FILE)
+        macro_trigger_mode = normalize_macro_trigger_mode(
+            cfg.get("macro_trigger_mode", "auto")
+        )
+        macro_trigger_key = normalize_macro_hotkey(
+            cfg.get("macro_trigger_key", "Tab"), fallback="Tab"
+        )
+        env_lines = [
+            f'ENABLED="{"true" if cfg.get("enabled", True) else "false"}"\n',
+            f'UI_LANG="{ui_lang}"\n',
+            f'INPUT_METHOD="{im_name}"\n',
+            f'GRAMMAR_PROFILE="{"sen_flex" if cfg.get("free_tone_marking", True) else "classic"}"\n',
+            f'SMART_BILINGUAL="{"true" if cfg.get("auto_correct", True) else "false"}"\n',
+            f'MODERN_ORTHOGRAPHY="{"true" if cfg.get("modern_tone_style", True) else "false"}"\n',
+            f'QUICK_TELEX="{"true" if cfg.get("quick_telex", False) else "false"}"\n',
+            f'PREEDIT_UNDERLINE="{"true" if cfg.get("preedit_underline", False) else "false"}"\n',
+            f'MODE_MENU_KEY="{cfg.get("mode_menu_key", "grave")}"\n',
+            f'TOGGLE_KEY="{cfg.get("toggle_key", "Both")}"\n',
+            f'W2U="{"true" if cfg.get("w2u", True) else "false"}"\n',
+            f'BRACKET_TRANSFORM="{"true" if cfg.get("bracket_transform", True) else "false"}"\n',
+            f'MACRO_ENABLED="{"true" if cfg.get("macro_enabled", True) else "false"}"\n',
+            f'MACRO_IN_OFF_MODE="{"true" if cfg.get("macro_in_off_mode", False) else "false"}"\n',
+            f'AUTO_CAPITALIZE_MACRO="{"true" if cfg.get("auto_capitalize_macro", True) else "false"}"\n',
+            f'MACRO_TRIGGER_MODE="{macro_trigger_mode}"\n',
+            f'MACRO_TRIGGER_KEY="{macro_trigger_key}"\n',
+            f'PER_APP_REMEMBER="{"true" if cfg.get("per_app_remember", True) else "false"}"\n',
+            f'AUTO_DISABLE_URL_BAR="{"true" if cfg.get("auto_disable_url_bar", True) else "false"}"\n',
+            f'COMPACT_MODE="{"true" if cfg.get("compact_mode", True) else "false"}"\n',
+            f'OUTPUT_MODE="{cfg.get("output_mode", "preedit")}"\n',
+            f'IM_FRAMEWORK="{cfg.get("im_framework", "auto")}"\n',
+            f'CHARSET="{cfg.get("charset", 0)}"\n',
+            f'AUTOSTART="{"true" if cfg.get("autostart", True) else "false"}"\n',
+            f'ICON_STYLE="{icon_style}"\n',
+            f'FLAG_VARIANT="{flag_variant}"\n',
+            f'RESTORE_KEY="{restore_key}"\n',
+            f'THEME="{theme}"\n',
+            f'ACCENT_SOURCE="{accent_source}"\n',
+            f'ACCENT_CUSTOM_HEX="{accent_custom_hex}"\n',
+            f'SURFACE_STYLE="{surface_style}"\n',
+            f'TINT_BADGE_ICON="{"true" if tint_badge_icon else "false"}"\n',
+            f'USE_IME="{"true" if use_ime else "false"}"\n',
+            f'IME_BROWSER="{"true" if ime_browser else "false"}"\n',
+            f'IME_UWP="{"true" if ime_uwp else "false"}"\n',
+            f'SOUND_ENABLED="{"true" if sound_enabled else "false"}"\n',
+            f'RUN_AS_ADMIN="{"true" if run_as_admin else "false"}"\n',
+        ]
+        _atomic_write_text(CONFIG_ENV_FILE, "".join(env_lines), mode=0o600)
     except OSError:
         pass
 
@@ -790,9 +1063,11 @@ def save_config(cfg: Dict[str, Any]) -> bool:
         cfg_to_save["special_cases"] = {}
         cfg_to_save.update(cfg)
         _normalize_config(cfg_to_save)
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(cfg_to_save, f, indent=4, ensure_ascii=False)
-        _secure_file(CONFIG_FILE)
+        _atomic_write_text(
+            CONFIG_FILE,
+            json.dumps(cfg_to_save, indent=4, ensure_ascii=False),
+            mode=0o600,
+        )
         _write_env_file(cfg_to_save)
         if "autostart" in cfg_to_save:
             set_autostart(cfg_to_save["autostart"], cfg_to_save.get("im_framework", "auto"))

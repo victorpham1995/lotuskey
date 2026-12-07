@@ -23,13 +23,22 @@ sys.path.insert(0, BASE_DIR)
 from config.config_manager import (
     DEFAULT_CONFIG,
     DEFAULT_EXCLUDED_APPS,
+    LOTUS_MOD_ALT,
+    LOTUS_MOD_CTRL,
+    LOTUS_MOD_SHIFT,
     convert_vietnamese_text,
     export_macros_to_file,
+    format_macro_hotkey,
+    format_macro_hotkey_display,
     import_macros_from_file,
     load_config,
     load_macros,
+    normalize_macro_hotkey,
+    normalize_macro_trigger_mode,
+    parse_macro_hotkey,
     save_config,
     save_macros,
+    validate_macro_hotkey,
 )
 from config.distro_adapter import DistroAdapter
 from config.i18n import normalize_lang, tr
@@ -57,6 +66,7 @@ def _build_panel_layout_css(tokens: dict) -> bytes:
     is_dark = bool(tokens.get("is_dark", False))
     seg_track = "@lk_bg_window" if is_dark else "@lk_bg_elevated"
     seg_thumb = "@lk_bg_elevated" if is_dark else "@lk_bg_surface"
+    warn_color = "#FBBF24" if is_dark else "#B45309"
     css = f"""
 window.lotus-window {{
     background-color: @lk_bg_surface;
@@ -234,6 +244,58 @@ switch:focus {{
 .lotus-error {{
     color: @lk_danger;
     font-size: 11px;
+    font-weight: 600;
+}}
+.lotus-warning {{
+    color: {warn_color};
+    font-size: 11px;
+    font-weight: 600;
+}}
+.lk-trigger-card {{
+    border-bottom: 1px solid @lk_border;
+    padding-bottom: 8px;
+    margin-bottom: 2px;
+}}
+button.lk-hotkey-btn {{
+    background-image: none;
+    background-color: @lk_bg_input;
+    color: @lk_text_primary;
+    border: 1px solid @lk_border_strong;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: none;
+    transition: none;
+}}
+button.lk-hotkey-btn:hover {{
+    background-color: @lk_bg_hover;
+}}
+button.lk-hotkey-btn.recording {{
+    background-color: @lk_accent_subtle;
+    color: @lk_accent_text;
+    border-color: @lk_accent_solid;
+}}
+button.lk-preset-chip {{
+    background-image: none;
+    background-color: @lk_bg_elevated;
+    color: @lk_text_secondary;
+    border: 1px solid @lk_border;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    box-shadow: none;
+    transition: none;
+}}
+button.lk-preset-chip:hover {{
+    background-color: @lk_bg_hover;
+    color: @lk_text_primary;
+}}
+button.lk-preset-chip.active {{
+    background-color: @lk_accent_subtle;
+    color: @lk_accent_text;
+    border-color: @lk_accent_border;
     font-weight: 600;
 }}
 notebook header {{
@@ -656,6 +718,8 @@ class SetupPanel(Gtk.Window):
         self.lang = normalize_lang(self.cfg.get("ui_lang", "vi"))
         self._building_ui = False
         self._macro_search_query = ""
+        self._recording_macro_hotkey = False
+        self._macro_hotkey_error_msg = ""
 
         apply_app_theme(self.cfg)
 
@@ -711,6 +775,7 @@ class SetupPanel(Gtk.Window):
 
     def _rebuild_ui(self, active_tab: int = 0):
         self._building_ui = True
+        self._recording_macro_hotkey = False
         for child in self.root_container.get_children():
             self.root_container.remove(child)
 
@@ -814,6 +879,7 @@ class SetupPanel(Gtk.Window):
         self.root_container.show_all()
         self._sync_custom_accent_row_visibility()
         self._sync_off_pair_sensitivity()
+        self._sync_macro_trigger_ui()
         self.notebook.set_current_page(active_tab)
         self.notebook.set_visible(not is_compact)
         self._building_ui = False
@@ -1049,14 +1115,104 @@ class SetupPanel(Gtk.Window):
         macro_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         macro_box.set_border_width(12)
 
-        # Row 1: Flush enable toggle + Rules & Import/Export menus
+        # Row 1: Flush enable toggle + Trigger Mode (Phương án A)
         row_enable, self.sw_macro_enabled = self._make_toggle_row(
             tr(self.lang, "opt_macro_enable"),
             self.cfg.get("macro_enabled", True),
-            lambda _w, _g: self._on_instant_setting_changed(),
+            lambda _w, _g: self._on_macro_enabled_toggled(),
             bottom_divider=True,
         )
         macro_box.pack_start(row_enable, False, False, 0)
+
+        trigger_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        trigger_card.get_style_context().add_class("lk-trigger-card")
+
+        row_mode = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        lbl_trig_mode = self._make_field_label(tr(self.lang, "lbl_macro_trigger_mode"))
+        mode_track = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        mode_track.get_style_context().add_class("lk-seg-track")
+        mode_track.set_homogeneous(True)
+        mode_track.set_hexpand(True)
+        self.macro_trigger_pills = []
+        for mid, mkey in (("auto", "macro_mode_auto"), ("hotkey", "macro_mode_hotkey")):
+            btn = Gtk.Button(label=tr(self.lang, mkey))
+            btn.get_style_context().add_class("mode-btn")
+            btn.connect("clicked", lambda _w, v=mid: self._on_macro_trigger_mode_clicked(v))
+            self.macro_trigger_pills.append((mid, btn))
+            mode_track.pack_start(btn, True, True, 0)
+        row_mode.pack_start(lbl_trig_mode, False, False, 0)
+        row_mode.pack_start(mode_track, True, True, 0)
+        trigger_card.pack_start(row_mode, False, False, 0)
+
+        self.lbl_macro_trigger_hint = Gtk.Label(xalign=0)
+        self.lbl_macro_trigger_hint.get_style_context().add_class("lk-save-status")
+        self.lbl_macro_trigger_hint.set_line_wrap(True)
+        trigger_card.pack_start(self.lbl_macro_trigger_hint, False, False, 0)
+
+        # Hotkey picker & preset chips (visible when mode == "hotkey")
+        self.macro_hotkey_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.macro_hotkey_box.set_no_show_all(True)
+
+        row_hk = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        lbl_hk = self._make_field_label(tr(self.lang, "lbl_macro_trigger_key"))
+
+        self.btn_macro_hotkey_record = Gtk.Button()
+        self.btn_macro_hotkey_record.get_style_context().add_class("lk-hotkey-btn")
+        self.btn_macro_hotkey_record.set_hexpand(True)
+        self.btn_macro_hotkey_record.set_can_focus(True)
+        self.btn_macro_hotkey_record.connect("clicked", self._on_macro_hotkey_record_clicked)
+        self.btn_macro_hotkey_record.connect("key-press-event", self._on_macro_hotkey_key_press)
+        self.btn_macro_hotkey_record.connect("key-release-event", self._on_macro_hotkey_key_release)
+        self.btn_macro_hotkey_record.connect("focus-out-event", self._on_macro_hotkey_focus_out)
+
+        self.btn_macro_hotkey_reset = Gtk.Button(label=tr(self.lang, "btn_macro_key_reset"))
+        self.btn_macro_hotkey_reset.get_style_context().add_class("lk-btn-neutral")
+        self.btn_macro_hotkey_reset.connect("clicked", self._on_macro_hotkey_reset_clicked)
+
+        row_hk.pack_start(lbl_hk, False, False, 0)
+        row_hk.pack_start(self.btn_macro_hotkey_record, True, True, 0)
+        row_hk.pack_start(self.btn_macro_hotkey_reset, False, False, 0)
+        self.macro_hotkey_box.pack_start(row_hk, False, False, 0)
+
+        row_presets = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        lbl_presets = self._make_field_label(tr(self.lang, "lbl_macro_key_presets"))
+        lbl_presets.set_valign(Gtk.Align.START)
+        lbl_presets.set_margin_top(3)
+        preset_flow = Gtk.FlowBox()
+        preset_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        preset_flow.set_max_children_per_line(5)
+        preset_flow.set_min_children_per_line(2)
+        preset_flow.set_row_spacing(4)
+        preset_flow.set_column_spacing(4)
+        preset_flow.set_homogeneous(False)
+        preset_flow.set_hexpand(True)
+
+        self.macro_preset_chips = []
+        for canon_key, display_label in (
+            ("Tab", "Tab"),
+            ("Ctrl+Space", "Ctrl + Space"),
+            ("Shift+Space", "Shift + Space"),
+            ("Alt+Space", "Alt + Space"),
+            ("F2", "F2"),
+        ):
+            chip = Gtk.Button(label=display_label)
+            chip.get_style_context().add_class("lk-preset-chip")
+            chip.connect("clicked", lambda _w, ck=canon_key: self._on_macro_preset_clicked(ck))
+            self.macro_preset_chips.append((canon_key, chip))
+            preset_flow.add(chip)
+
+        row_presets.pack_start(lbl_presets, False, False, 0)
+        row_presets.pack_start(preset_flow, True, True, 0)
+        self.macro_hotkey_box.pack_start(row_presets, False, False, 0)
+
+        self.lbl_macro_hotkey_status = Gtk.Label(xalign=0)
+        self.lbl_macro_hotkey_status.set_line_wrap(True)
+        self.lbl_macro_hotkey_status.set_no_show_all(True)
+        self.lbl_macro_hotkey_status.hide()
+        self.macro_hotkey_box.pack_start(self.lbl_macro_hotkey_status, False, False, 0)
+
+        trigger_card.pack_start(self.macro_hotkey_box, False, False, 0)
+        macro_box.pack_start(trigger_card, False, False, 0)
 
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.entry_macro_search = Gtk.SearchEntry()
@@ -1694,6 +1850,312 @@ class SetupPanel(Gtk.Window):
         save_config(self.cfg)
         self._rebuild_ui(active_tab=curr_tab)
 
+    # Macro Trigger Mode & Hotkey Recording (Phương án A)
+    _PURE_MOD_KEYVALS = frozenset({
+        Gdk.KEY_Control_L, Gdk.KEY_Control_R,
+        Gdk.KEY_Alt_L, Gdk.KEY_Alt_R,
+        Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
+        Gdk.KEY_Super_L, Gdk.KEY_Super_R,
+        Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
+        Gdk.KEY_ISO_Level3_Shift,
+        Gdk.KEY_Hyper_L, Gdk.KEY_Hyper_R,
+    })
+
+    def _gdk_state_to_mods(self, state: int) -> tuple:
+        mods = 0
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            mods |= LOTUS_MOD_CTRL
+        if state & Gdk.ModifierType.MOD1_MASK:
+            mods |= LOTUS_MOD_ALT
+        if state & Gdk.ModifierType.SHIFT_MASK:
+            mods |= LOTUS_MOD_SHIFT
+        win_held = bool(state & Gdk.ModifierType.SUPER_MASK)
+        return mods, win_held
+
+    def _gdk_keyval_to_vk(self, keyval: int, mods: int) -> int:
+        if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_KP_Tab):
+            return 0x09
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Linefeed):
+            return 0x0D
+        if keyval in (Gdk.KEY_space, Gdk.KEY_KP_Space):
+            return 0x20
+        if keyval in (Gdk.KEY_Insert, Gdk.KEY_KP_Insert):
+            return 0x2D
+        if keyval in (Gdk.KEY_Pause, Gdk.KEY_Break):
+            return 0x13
+        if Gdk.KEY_F1 <= keyval <= Gdk.KEY_F12:
+            return 0x70 + (keyval - Gdk.KEY_F1)
+        if keyval == Gdk.KEY_BackSpace:
+            return 0x08
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
+            return 0x2E
+        if keyval in (Gdk.KEY_Page_Up, Gdk.KEY_KP_Page_Up):
+            return 0x21
+        if keyval in (Gdk.KEY_Page_Down, Gdk.KEY_KP_Page_Down):
+            return 0x22
+        if keyval in (Gdk.KEY_End, Gdk.KEY_KP_End):
+            return 0x23
+        if keyval in (Gdk.KEY_Home, Gdk.KEY_KP_Home):
+            return 0x24
+        if keyval in (Gdk.KEY_Left, Gdk.KEY_KP_Left):
+            return 0x25
+        if keyval in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
+            return 0x26
+        if keyval in (Gdk.KEY_Right, Gdk.KEY_KP_Right):
+            return 0x27
+        if keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
+            return 0x28
+        if keyval == Gdk.KEY_Caps_Lock:
+            return 0x14
+        if keyval == Gdk.KEY_Num_Lock:
+            return 0x90
+        if keyval == Gdk.KEY_Scroll_Lock:
+            return 0x91
+        if keyval in (Gdk.KEY_Super_L, Gdk.KEY_Super_R):
+            return 0x5B
+        if ord("a") <= keyval <= ord("z"):
+            return ord(chr(keyval).upper())
+        if (ord("A") <= keyval <= ord("Z")) or (ord("0") <= keyval <= ord("9")):
+            return keyval
+        punct_map = {
+            ord("`"): 0xC0,
+            ord(";"): 0xBA,
+            ord("'"): 0xDE,
+            ord("/"): 0xBF,
+            ord("\\"): 0xDC,
+            ord("["): 0xDB,
+            ord("]"): 0xDD,
+            ord(","): 0xBC,
+            ord("."): 0xBE,
+            ord("-"): 0xBD,
+            ord("="): 0xBB,
+        }
+        if keyval in punct_map:
+            return punct_map[keyval]
+        if mods & LOTUS_MOD_SHIFT:
+            shifted_map = {
+                ord("~"): 0xC0,
+                ord(":"): 0xBA,
+                ord('"'): 0xDE,
+                ord("?"): 0xBF,
+                ord("|"): 0xDC,
+                ord("{"): 0xDB,
+                ord("}"): 0xDD,
+                ord("<"): 0xBC,
+                ord(">"): 0xBE,
+                ord("_"): 0xBD,
+                ord("+"): 0xBB,
+            }
+            if keyval in shifted_map:
+                return shifted_map[keyval]
+        return 0
+
+    def _format_live_mod_preview(self, mods: int, win_held: bool) -> str:
+        parts = []
+        if win_held:
+            parts.append("Win")
+        if mods & LOTUS_MOD_CTRL:
+            parts.append("Ctrl")
+        if mods & LOTUS_MOD_ALT:
+            parts.append("Alt")
+        if mods & LOTUS_MOD_SHIFT:
+            parts.append("Shift")
+        if parts:
+            return " + ".join(parts) + " + ..."
+        return tr(self.lang, "macro_key_recording")
+
+    def _sync_macro_trigger_ui(self):
+        if not hasattr(self, "macro_trigger_pills"):
+            return
+        enabled = bool(self.sw_macro_enabled.get_active()) if hasattr(self, "sw_macro_enabled") else True
+        mode = normalize_macro_trigger_mode(self.cfg.get("macro_trigger_mode", "auto"))
+        hk_canon = normalize_macro_hotkey(self.cfg.get("macro_trigger_key", "Tab"), fallback="Tab")
+        self.cfg["macro_trigger_mode"] = mode
+        self.cfg["macro_trigger_key"] = hk_canon
+
+        for mid, btn in self.macro_trigger_pills:
+            ctx = btn.get_style_context()
+            if mid == mode:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+            btn.set_sensitive(enabled)
+
+        if hasattr(self, "lbl_macro_trigger_hint"):
+            self.lbl_macro_trigger_hint.set_text(
+                tr(self.lang, "hint_macro_hotkey" if mode == "hotkey" else "hint_macro_auto")
+            )
+            self.lbl_macro_trigger_hint.set_sensitive(enabled)
+
+        if hasattr(self, "macro_hotkey_box"):
+            if mode == "hotkey":
+                self.macro_hotkey_box.show_all()
+            else:
+                self.macro_hotkey_box.hide()
+            self.macro_hotkey_box.set_sensitive(enabled)
+
+        parsed = parse_macro_hotkey(hk_canon)
+        if hasattr(self, "btn_macro_hotkey_record") and not self._recording_macro_hotkey:
+            ctx = self.btn_macro_hotkey_record.get_style_context()
+            ctx.remove_class("recording")
+            if parsed is not None:
+                self.btn_macro_hotkey_record.set_label(
+                    format_macro_hotkey_display(parsed[0], parsed[1])
+                )
+            else:
+                self.btn_macro_hotkey_record.set_label(tr(self.lang, "macro_key_change"))
+
+        for chip_canon, chip_btn in getattr(self, "macro_preset_chips", []):
+            ctx = chip_btn.get_style_context()
+            if chip_canon == hk_canon:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+
+        if hasattr(self, "lbl_macro_hotkey_status"):
+            ctx = self.lbl_macro_hotkey_status.get_style_context()
+            ctx.remove_class("lotus-error")
+            ctx.remove_class("lotus-warning")
+            if mode == "hotkey" and self._macro_hotkey_error_msg:
+                ctx.add_class("lotus-error")
+                self.lbl_macro_hotkey_status.set_text(self._macro_hotkey_error_msg)
+                self.lbl_macro_hotkey_status.show()
+            elif mode == "hotkey" and parsed is not None:
+                status, status_key = validate_macro_hotkey(parsed[0], parsed[1], win_held=False)
+                if status == "warn" and status_key:
+                    ctx.add_class("lotus-warning")
+                    self.lbl_macro_hotkey_status.set_text(tr(self.lang, status_key))
+                    self.lbl_macro_hotkey_status.show()
+                else:
+                    self.lbl_macro_hotkey_status.set_text("")
+                    self.lbl_macro_hotkey_status.hide()
+            else:
+                self.lbl_macro_hotkey_status.set_text("")
+                self.lbl_macro_hotkey_status.hide()
+
+    def _on_macro_enabled_toggled(self):
+        if self._recording_macro_hotkey:
+            self._stop_macro_hotkey_recording()
+        self._sync_macro_trigger_ui()
+        self._on_instant_setting_changed()
+
+    def _on_macro_trigger_mode_clicked(self, mode_id: str):
+        if self._building_ui:
+            return
+        if self._recording_macro_hotkey:
+            self._stop_macro_hotkey_recording()
+        self._macro_hotkey_error_msg = ""
+        self.cfg["macro_trigger_mode"] = normalize_macro_trigger_mode(mode_id)
+        self._sync_macro_trigger_ui()
+        self._instant_apply()
+
+    def _start_macro_hotkey_recording(self):
+        self._recording_macro_hotkey = True
+        self._macro_hotkey_error_msg = ""
+        ctx = self.btn_macro_hotkey_record.get_style_context()
+        ctx.add_class("recording")
+        self.btn_macro_hotkey_record.set_label(tr(self.lang, "macro_key_recording"))
+        if hasattr(self, "lbl_macro_hotkey_status"):
+            self.lbl_macro_hotkey_status.set_text("")
+            self.lbl_macro_hotkey_status.hide()
+        self.btn_macro_hotkey_record.grab_focus()
+
+    def _stop_macro_hotkey_recording(self):
+        self._recording_macro_hotkey = False
+        self._sync_macro_trigger_ui()
+
+    def _on_macro_hotkey_record_clicked(self, _btn):
+        if self._building_ui:
+            return
+        if self._recording_macro_hotkey:
+            self._macro_hotkey_error_msg = ""
+            self._stop_macro_hotkey_recording()
+        else:
+            self._start_macro_hotkey_recording()
+
+    def _on_macro_hotkey_focus_out(self, _widget, _event):
+        if self._recording_macro_hotkey:
+            self._stop_macro_hotkey_recording()
+        return False
+
+    def _on_macro_hotkey_key_press(self, _widget, event):
+        if not self._recording_macro_hotkey:
+            return False
+
+        keyval = event.keyval
+        mods, win_held = self._gdk_state_to_mods(event.state)
+
+        if keyval == Gdk.KEY_Escape:
+            self._macro_hotkey_error_msg = ""
+            self._stop_macro_hotkey_recording()
+            return True
+
+        if keyval in self._PURE_MOD_KEYVALS:
+            if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
+                mods |= LOTUS_MOD_CTRL
+            elif keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
+                mods |= LOTUS_MOD_ALT
+            elif keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
+                mods |= LOTUS_MOD_SHIFT
+            elif keyval in (Gdk.KEY_Super_L, Gdk.KEY_Super_R):
+                win_held = True
+            self.btn_macro_hotkey_record.set_label(self._format_live_mod_preview(mods, win_held))
+            return True
+
+        vk = self._gdk_keyval_to_vk(keyval, mods)
+        status, status_key = validate_macro_hotkey(mods, vk, win_held=win_held)
+        if status == "error":
+            self._macro_hotkey_error_msg = tr(self.lang, status_key or "err_hotkey_invalid")
+            self._stop_macro_hotkey_recording()
+            return True
+
+        canonical = format_macro_hotkey(mods, vk)
+        if not canonical:
+            self._macro_hotkey_error_msg = tr(self.lang, "err_hotkey_invalid")
+            self._stop_macro_hotkey_recording()
+            return True
+
+        self._macro_hotkey_error_msg = ""
+        self.cfg["macro_trigger_key"] = canonical
+        self._stop_macro_hotkey_recording()
+        self._instant_apply()
+        return True
+
+    def _on_macro_hotkey_key_release(self, _widget, event):
+        if not self._recording_macro_hotkey:
+            return False
+        keyval = event.keyval
+        if keyval in self._PURE_MOD_KEYVALS:
+            mods, win_held = self._gdk_state_to_mods(event.state)
+            if keyval in (Gdk.KEY_Control_L, Gdk.KEY_Control_R):
+                mods &= ~LOTUS_MOD_CTRL
+            elif keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R):
+                mods &= ~LOTUS_MOD_ALT
+            elif keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
+                mods &= ~LOTUS_MOD_SHIFT
+            elif keyval in (Gdk.KEY_Super_L, Gdk.KEY_Super_R):
+                win_held = False
+            self.btn_macro_hotkey_record.set_label(self._format_live_mod_preview(mods, win_held))
+        return True
+
+    def _on_macro_hotkey_reset_clicked(self, _btn):
+        if self._building_ui:
+            return
+        self._recording_macro_hotkey = False
+        self._macro_hotkey_error_msg = ""
+        self.cfg["macro_trigger_key"] = "Tab"
+        self._sync_macro_trigger_ui()
+        self._instant_apply()
+
+    def _on_macro_preset_clicked(self, canon_key: str):
+        if self._building_ui:
+            return
+        self._recording_macro_hotkey = False
+        self._macro_hotkey_error_msg = ""
+        self.cfg["macro_trigger_key"] = normalize_macro_hotkey(canon_key, fallback="Tab")
+        self._sync_macro_trigger_ui()
+        self._instant_apply()
+
     # Macro Filter, Validation & Actions
     def _show_macro_error(self, msg: str):
         if hasattr(self, "lbl_macro_error"):
@@ -1846,26 +2308,35 @@ class SetupPanel(Gtk.Window):
         self._collect_data()
         save_macros(self.macros)
         save_config(self.cfg)
-        apply_framework_config(self.cfg, self.macros, switch_daemon=True)
+        cfg_snap = copy.deepcopy(self.cfg)
+        macros_snap = copy.deepcopy(self.macros)
         msg = tr(self.lang, "sync_ok_msg")
         if hasattr(self, "lbl_save_status"):
             self.lbl_save_status.set_text(msg)
+
+        def _sync_worker():
+            with _sync_lock:
+                apply_framework_config(cfg_snap, macros_snap, switch_daemon=True)
+
+        threading.Thread(target=_sync_worker, daemon=True).start()
         try:
-            notify_icon = _resolve_tray_preview_icon_path(
-                active=True,
-                icon_style=self.cfg.get("icon_style", "flag"),
-                flag_variant=self.cfg.get("flag_variant", "us"),
-            )
-            subprocess.Popen(
-                [
-                    "notify-send", "-t", "1500",
-                    "-i", notify_icon,
-                    tr(self.lang, "app_name"),
-                    msg,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            if shutil.which("notify-send"):
+                notify_icon = _resolve_tray_preview_icon_path(
+                    active=True,
+                    icon_style=self.cfg.get("icon_style", "flag"),
+                    flag_variant=self.cfg.get("flag_variant", "us"),
+                )
+                subprocess.Popen(
+                    [
+                        "notify-send", "-t", "1500",
+                        "-i", notify_icon,
+                        tr(self.lang, "app_name"),
+                        msg,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
         except Exception:
             pass
 
@@ -1881,6 +2352,8 @@ class SetupPanel(Gtk.Window):
         self.cfg["ui_lang"] = self.lang
         self.cfg["compact_mode"] = was_compact
         self._macro_search_query = ""
+        self._recording_macro_hotkey = False
+        self._macro_hotkey_error_msg = ""
         apply_app_theme(self.cfg)
         self._rebuild_ui(active_tab=curr_tab)
         self._instant_apply(switch_daemon=True, refresh_theme=True)
@@ -1924,6 +2397,12 @@ class SetupPanel(Gtk.Window):
         self.cfg["macro_enabled"] = self.sw_macro_enabled.get_active()
         self.cfg["auto_capitalize_macro"] = self.chk_macro_cap.get_active()
         self.cfg["macro_in_off_mode"] = self.chk_macro_off.get_active()
+        self.cfg["macro_trigger_mode"] = normalize_macro_trigger_mode(
+            self.cfg.get("macro_trigger_mode", "auto")
+        )
+        self.cfg["macro_trigger_key"] = normalize_macro_hotkey(
+            self.cfg.get("macro_trigger_key", "Tab"), fallback="Tab"
+        )
 
         self.cfg["per_app_remember"] = self.sw_per_app.get_active()
         self.cfg["auto_disable_url_bar"] = self.sw_disable_url.get_active()
@@ -1933,6 +2412,10 @@ class SetupPanel(Gtk.Window):
 
     def _on_key_press(self, _widget, event):
         if event.keyval == Gdk.KEY_Escape:
+            if getattr(self, "_recording_macro_hotkey", False):
+                self._macro_hotkey_error_msg = ""
+                self._stop_macro_hotkey_recording()
+                return True
             for menu_btn in (
                 getattr(self, "btn_macro_rules", None),
                 getattr(self, "btn_macro_io", None),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LotusKey - Multi-Environment Login Autostart Orchestrato
+LotusKey - Multi-Environment Login Autostart Orchestrator
 Adapts automatically across GNOME, KDE Plasma, XFCE, Cinnamon, MATE, Hyprland, Sway, i3wm.
 Coordinates IBus, Fcitx5, and UInput backends at session startup.
 """
@@ -28,7 +28,7 @@ else:
 sys.path.insert(0, BASE_DIR)
 
 from config.config_manager import load_config, load_macros
-from config.distro_adapter import DistroAdapte
+from config.distro_adapter import DistroAdapter
 from config.im_framework import (
     apply_framework_config,
     check_and_heal_lotuskey,
