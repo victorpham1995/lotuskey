@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a Debian/Ubuntu/Mint (.deb) package for LotusKey
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -14,7 +14,9 @@ case "$ARCH" in
 esac
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 PKG_NAME="ibus-lotuskey_${VERSION}_${ARCH}"
-BUILD_DIR="$(mktemp -d)/${PKG_NAME}"
+STAGE_PARENT="$(mktemp -d)"
+trap 'rm -rf "$STAGE_PARENT"' EXIT
+BUILD_DIR="${STAGE_PARENT}/${PKG_NAME}"
 
 echo "=== Building Debian Package: ${PKG_NAME}.deb ==="
 [ "${SKIP_COMPILE:-0}" = "1" ] || "$SCRIPT_DIR/build_binaries.sh"
@@ -29,7 +31,7 @@ Priority: optional
 Architecture: ${ARCH}
 Depends: ibus, libibus-1.0-5, libc6 (>= 2.35), libglib2.0-0 | libglib2.0-0t64, python3, python3-gi, gir1.2-gtk-3.0, gir1.2-gdkpixbuf-2.0, librsvg2-common
 Recommends: gir1.2-ibus-1.0, libnotify-bin
-Suggests: fcitx5, wtype, xdotool, gnome-shell-extension-appindicato
+Suggests: fcitx5, wtype, xdotool, gnome-shell-extension-appindicator
 Maintainer: Victor Pham <https://github.com/victorpham1995/lotuskey>
 Homepage: https://github.com/victorpham1995/lotuskey
 Description: LotusKey Vietnamese Input Method for Linux

@@ -60,6 +60,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.5.0" date="2026-12-07">
+      <description>
+        <p>Added customizable shortcut trigger key (Auto or click-to-record single/combo hotkey across Windows and Linux), improved Vietnamese Telex free-order typing and non-adjacent undo without character loss, and refined Light/Dark high-DPI UI.</p>
+      </description>
+    </release>
     <release version="2.4.0" date="2026-12-04">
       <description>
         <p>Added native Windows port (LotusKey.exe + Hybrid TSF COM IME bridge + Inno Setup installer), Anti-Slop neutral design system, Monogram L·K logo, and Vietnam Flag tray icons across Windows and Linux.</p>

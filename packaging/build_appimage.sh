@@ -5,10 +5,10 @@
 #
 # Usage of the resulting AppImage:
 #   ./LotusKey-<VERSION>-<ARCH>.AppImage              install/update (if needed) and open Settings
-#   ./LotusKey-<VERSION>-<ARCH>.AppImage --install    install/update for the current use
+#   ./LotusKey-<VERSION>-<ARCH>.AppImage --install    install/update for the current user
 #   ./LotusKey-<VERSION>-<ARCH>.AppImage --uninstall  remove the per-user installation
 #   ./LotusKey-<VERSION>-<ARCH>.AppImage --menu | --wizard | --setup
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -20,6 +20,7 @@ case "$ARCH" in
 esac
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 APPDIR="$WORK_DIR/LotusKey.AppDir"
 APP_ROOT="$APPDIR/opt/lotuskey"
 
@@ -27,7 +28,7 @@ echo "=== Building AppImage: LotusKey-${VERSION}-${ARCH}.AppImage ==="
 [ "${SKIP_COMPILE:-0}" = "1" ] || "$SCRIPT_DIR/build_binaries.sh"
 
 mkdir -p "$APP_ROOT/bin" "$APP_ROOT/lib"
-cp -a "$ROOT_DIR/config" "$ROOT_DIR/ui" "$ROOT_DIR/assets" "$ROOT_DIR/engine" "$ROOT_DIR/include" "$ROOT_DIR/src" "$APP_ROOT/"
+cp -a "$ROOT_DIR/config" "$ROOT_DIR/core" "$ROOT_DIR/ui" "$ROOT_DIR/assets" "$ROOT_DIR/icons" "$ROOT_DIR/engine" "$ROOT_DIR/include" "$ROOT_DIR/src" "$APP_ROOT/"
 find "$APP_ROOT" -name '__pycache__' -prune -exec rm -rf {} +
 cp "$ROOT_DIR/install.sh" "$ROOT_DIR/setup.sh" "$ROOT_DIR/README.md" "$APP_ROOT/"
 cp "$ROOT_DIR/lib/libLotusKeyCAPI.so" "$APP_ROOT/lib/"
@@ -72,7 +73,7 @@ sed -i "s/@VERSION@/$VERSION/" "$APPDIR/lotuskey.desktop"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 SRC="$HERE/opt/lotuskey"
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/lotuskey/app"
@@ -95,16 +96,21 @@ do_uninstall() {
         pkill -x lotuskey-uinput 2>/dev/null || true
         systemctl --user unset-environment IBUS_COMPONENT_PATH 2>/dev/null || true
     fi
-    rm -rf "$DEST"
-    rm -f "$HOME/.local/share/ibus/component/lotuskey.xml" \
-          "$HOME/.cache/ibus/bus/registry" \
-          "$HOME/.local/share/applications/lotuskey-setup.desktop" \
+    if [ -n "${DEST:-}" ] && [ "$DEST" != "/" ] && [ "$DEST" != "${HOME:-}" ]; then
+        rm -rf "$DEST"
+    fi
+    DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+    CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+    CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+    rm -f "$DATA_HOME/ibus/component/lotuskey.xml" \
+          "$CACHE_HOME/ibus/bus/registry" \
+          "$DATA_HOME/applications/lotuskey-setup.desktop" \
           "$HOME/.local/bin/lotuskey" "$HOME/.local/bin/lotuskey-setup" \
           "$HOME/.local/bin/lotuskey-menu" "$HOME/.local/bin/lotuskey-uinput" \
           "$HOME/.local/bin/lotuskey-autostart" "$HOME/.local/bin/lotuskey-wizard" \
-          "$HOME/.config/autostart/lotuskey.desktop" \
-          "$HOME/.config/environment.d/90-lotuskey-im.conf" \
-          "$HOME/.local/share/icons/hicolor/scalable/apps"/lotuskey*.svg
+          "$CONFIG_HOME/autostart/lotuskey.desktop" \
+          "$CONFIG_HOME/environment.d/90-lotuskey-im.conf" \
+          "$DATA_HOME/icons/hicolor/scalable/apps"/lotuskey*.svg
     if [ "${LOTUSKEY_NO_DAEMON:-0}" != "1" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
         command -v ibus >/dev/null 2>&1 && ibus restart >/dev/null 2>&1 || true
     fi
@@ -148,9 +154,16 @@ chmod 755 "$APPDIR/AppRun"
 
 TOOL="${APPIMAGETOOL:-}"
 if [ -z "$TOOL" ]; then
+    APPIMAGETOOL_VER="1.9.0"
+    case "$ARCH" in
+        x86_64)  EXPECTED_SHA="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03" ;;
+        aarch64) EXPECTED_SHA="d6a061996de690434996c2a523eafedd0a23780aaf02d69ce364537e71607e94" ;;
+        *) echo "[ERR] Unsupported AppImage arch: $ARCH" >&2; exit 1 ;;
+    esac
     TOOL="$WORK_DIR/appimagetool"
     curl -fsSL -o "$TOOL" \
-        "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
+        "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VER}/appimagetool-${ARCH}.AppImage"
+    printf '%s  %s\n' "$EXPECTED_SHA" "$TOOL" | sha256sum -c -
     chmod +x "$TOOL"
 fi
 

@@ -4,12 +4,12 @@
 #
 # Supported flags of the generated .run file:
 #   ./LotusKey-<VERSION>-linux-x86_64.run              install/update and open Settings (or silent if headless)
-#   ./LotusKey-<VERSION>-linux-x86_64.run --install    install/update for the current use
+#   ./LotusKey-<VERSION>-linux-x86_64.run --install    install/update for the current user
 #   ./LotusKey-<VERSION>-linux-x86_64.run --silent     non-interactive install without launching GUI
 #   ./LotusKey-<VERSION>-linux-x86_64.run --wizard     extract & launch interactive GTK Setup Wizard
 #   ./LotusKey-<VERSION>-linux-x86_64.run --uninstall  stop daemons and remove per-user installation
 #   ./LotusKey-<VERSION>-linux-x86_64.run --system     install system-wide into /usr (requires root)
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -22,6 +22,7 @@ esac
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 OUT_FILE="$OUT_DIR/LotusKey-${VERSION}-linux-${ARCH}.run"
 WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 STAGE_DIR="$WORK_DIR/lotuskey"
 PAYLOAD_TAR="$WORK_DIR/payload.tar.gz"
 
@@ -30,7 +31,7 @@ echo "=== Building Self-Extracting Installer: $(basename "$OUT_FILE") ==="
 
 mkdir -p "$STAGE_DIR"
 cd "$ROOT_DIR"
-cp -a assets bin config engine include lib packaging src ui install.sh setup.sh README.md "$STAGE_DIR/"
+cp -a assets bin config core engine icons include lib packaging src ui install.sh setup.sh README.md "$STAGE_DIR/"
 if [ -f "$ROOT_DIR/flake.nix" ]; then
     cp -a "$ROOT_DIR/flake.nix" "$STAGE_DIR/"
 fi
@@ -44,14 +45,14 @@ cat > "$OUT_FILE" <<'HEADER_EOF'
 #!/usr/bin/env sh
 # LotusKey Universal Self-Extracting Linux Installer (.run)
 # No FUSE / libfuse2 required.
-set -e
+set -euo pipefail
 
 NEW_VER="@VERSION@"
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/lotuskey/app"
 
 extract_payload() {
     target_dir="$1"
-    rm -rf "$target_dir"
+    [ -n "$target_dir" ] || { echo "[ERROR] Empty extract target directory." >&2; exit 1; }
     mkdir -p "$target_dir"
     archive_line="$(LC_ALL=C awk '/^__LOTUSKEY_ARCHIVE_BELOW__$/ { print NR + 1; exit 0; }' "$0")"
     tail -n +"$archive_line" "$0" | tar -xzf - -C "$target_dir"
@@ -60,8 +61,11 @@ extract_payload() {
 
 do_install() {
     echo "[LotusKey] Installing LotusKey v$NEW_VER to $DEST ..."
+    rm -rf "$DEST.new"
     extract_payload "$DEST.new"
-    rm -rf "$DEST"
+    if [ -n "${DEST:-}" ] && [ "$DEST" != "/" ] && [ "$DEST" != "${HOME:-}" ]; then
+        rm -rf "$DEST"
+    fi
     mv "$DEST.new" "$DEST"
     LOTUSKEY_PREBUILT=1 bash "$DEST/install.sh"
     echo "[LotusKey] v$NEW_VER installed successfully."
@@ -73,6 +77,7 @@ do_system_install() {
         exit 1
     fi
     tmp_sys="$(mktemp -d)"
+    trap 'rm -rf "$tmp_sys"' EXIT
     extract_payload "$tmp_sys"
     bash "$tmp_sys/packaging/stage_install.sh" "/"
     command -v ibus >/dev/null 2>&1 && ibus write-cache --system >/dev/null 2>&1 || true
@@ -88,16 +93,21 @@ do_uninstall() {
         pkill -x lotuskey-uinput 2>/dev/null || true
         systemctl --user unset-environment IBUS_COMPONENT_PATH 2>/dev/null || true
     fi
-    rm -rf "$DEST"
-    rm -f "$HOME/.local/share/ibus/component/lotuskey.xml" \
-          "$HOME/.cache/ibus/bus/registry" \
-          "$HOME/.local/share/applications/lotuskey-setup.desktop" \
+    if [ -n "${DEST:-}" ] && [ "$DEST" != "/" ] && [ "$DEST" != "${HOME:-}" ]; then
+        rm -rf "$DEST"
+    fi
+    DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+    CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+    CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+    rm -f "$DATA_HOME/ibus/component/lotuskey.xml" \
+          "$CACHE_HOME/ibus/bus/registry" \
+          "$DATA_HOME/applications/lotuskey-setup.desktop" \
           "$HOME/.local/bin/lotuskey" "$HOME/.local/bin/lotuskey-setup" \
           "$HOME/.local/bin/lotuskey-menu" "$HOME/.local/bin/lotuskey-uinput" \
           "$HOME/.local/bin/lotuskey-autostart" "$HOME/.local/bin/lotuskey-wizard" \
-          "$HOME/.config/autostart/lotuskey.desktop" \
-          "$HOME/.config/environment.d/90-lotuskey-im.conf" \
-          "$HOME/.local/share/icons/hicolor/scalable/apps"/lotuskey*.svg
+          "$CONFIG_HOME/autostart/lotuskey.desktop" \
+          "$CONFIG_HOME/environment.d/90-lotuskey-im.conf" \
+          "$DATA_HOME/icons/hicolor/scalable/apps"/lotuskey*.svg
     if [ "${LOTUSKEY_NO_DAEMON:-0}" != "1" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
         command -v ibus >/dev/null 2>&1 && ibus restart >/dev/null 2>&1 || true
     fi

@@ -3,7 +3,7 @@
 %{!?srcroot: %global srcroot %{_sourcedir}/lotuskey}
 
 Name:           ibus-lotuskey
-Version:        2.4.0
+Version:        2.5.0
 Release:        1%{?dist}
 Summary:        Vietnamese Input Method Engine for Linux (IBus / Fcitx5 / UInput)
 
@@ -65,10 +65,12 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || :
 %dir /usr/share/lotuskey
 /usr/share/lotuskey/assets/
 /usr/share/lotuskey/config/
+/usr/share/lotuskey/icons/
 /usr/share/lotuskey/ui/
 /usr/share/ibus/component/lotuskey.xml
 /usr/share/applications/lotuskey-setup.desktop
 /usr/share/icons/hicolor/scalable/apps/lotuskey*.svg
+/usr/share/icons/hicolor/scalable/apps/lotus-key*.svg
 /usr/share/metainfo/org.freedesktop.IBus.LotusKey.metainfo.xml
 
 %changelog

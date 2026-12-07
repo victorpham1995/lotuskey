@@ -1,9 +1,9 @@
 ; LotusKey Windows Installer Script (Inno Setup 6)
 ; Build from repository root:
-;   iscc /DMyAppVersion=2.4.0 packaging\windows\LotusKey.iss
+;   iscc /DMyAppVersion=2.5.0 packaging\windows\LotusKey.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.4.0"
+  #define MyAppVersion "2.5.0"
 #endif
 #ifndef MyAppName
   #define MyAppName "Lotus Key"
@@ -50,8 +50,9 @@ OutputBaseFilename=LotusKey-{#MyAppVersion}-win64-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
 PrivilegesRequired=admin
 CloseApplications=yes
 CloseApplicationsFilter=*.exe,*.dll
@@ -61,16 +62,35 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+#if FileExists(CompilerPath + "Languages\Vietnamese.isl")
+Name: "vietnamese"; MessagesFile: "compiler:Languages\Vietnamese.isl"
+#else
+Name: "vietnamese"; MessagesFile: "compiler:Default.isl"
+#endif
+
+[CustomMessages]
+english.AutostartTask=Launch Lotus Key automatically when Windows starts (minimized)
+vietnamese.AutostartTask=Khởi động Lotus Key cùng Windows (thu nhỏ vào khay)
+english.RegisterTsfTask=Register Text Services Framework (TSF) COM bridge (64-bit & 32-bit)
+vietnamese.RegisterTsfTask=Đăng ký TSF COM Bridge (64-bit & 32-bit)
+english.AdditionalOptions=Additional options:
+vietnamese.AdditionalOptions=Tùy chọn thêm:
+english.RegTsf64Msg=Registering 64-bit TSF COM bridge...
+vietnamese.RegTsf64Msg=Đang đăng ký TSF COM Bridge 64-bit...
+english.RegTsf32Msg=Registering 32-bit TSF COM bridge...
+vietnamese.RegTsf32Msg=Đang đăng ký TSF COM Bridge 32-bit...
+english.CloseRunningPrompt=Lotus Key is currently running and must be closed before continuing.%nClose Lotus Key and continue?
+vietnamese.CloseRunningPrompt=Lotus Key đang chạy và cần đóng trước khi tiếp tục.%nĐóng Lotus Key rồi tiếp tục?
 
 [Tasks]
-Name: "autostart"; Description: "Launch LotusKey automatically when Windows starts (minimized)"; GroupDescription: "Additional options:"
-Name: "registertsf"; Description: "Register Text Services Framework (TSF) COM bridge (64-bit & 32-bit)"; GroupDescription: "Additional options:"
+Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:AdditionalOptions}"
+Name: "registertsf"; Description: "{cm:RegisterTsfTask}"; GroupDescription: "{cm:AdditionalOptions}"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#MyBuildDir64}\LotusKey.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyBuildDir64}\lotuskey_tsf64.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyBuildDir32}\lotuskey_tsf32.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyBuildDir64}\LotusKey.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#MyBuildDir64}\lotuskey_tsf64.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+Source: "{#MyBuildDir32}\lotuskey_tsf32.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete skipifsourcedoesntexist
 Source: "{#MyRepoRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -80,50 +100,74 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LotusKey"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
-
-[InstallDelete]
-Type: files; Name: "{app}\LotusKey.exe"
-Type: files; Name: "{app}\lotuskey_tsf64.dll"
-Type: files; Name: "{app}\lotuskey_tsf32.dll"
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LotusKey"; Flags: deletevalue uninsdeletevalue; Tasks: not autostart
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "LotusKey"; Flags: deletevalue uninsdeletevalue
 
 [Run]
-Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\lotuskey_tsf64.dll"""; Tasks: registertsf; Flags: runhidden waituntilterminated; StatusMsg: "Registering 64-bit TSF COM bridge..."
-Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""{app}\lotuskey_tsf32.dll"""; Check: IsWin64; Tasks: registertsf; Flags: runhidden waituntilterminated; StatusMsg: "Registering 32-bit TSF COM bridge..."
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\lotuskey_tsf64.dll"""; Tasks: registertsf; Flags: runhidden waituntilterminated; StatusMsg: "{cm:RegTsf64Msg}"
+Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""{app}\lotuskey_tsf32.dll"""; Check: IsWin64 and FileExists(ExpandConstant('{app}\lotuskey_tsf32.dll')); Tasks: registertsf; Flags: runhidden waituntilterminated; StatusMsg: "{cm:RegTsf32Msg}"
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM LotusKey.exe"; RunOnceId: "KillLotusKey"; Flags: runhidden waituntilterminated
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""LotusKey_Autostart"" /F"; RunOnceId: "DelLotusTask"; Flags: runhidden waituntilterminated
 Filename: "{sys}\regsvr32.exe"; Parameters: "/s /u ""{app}\lotuskey_tsf64.dll"""; RunOnceId: "UnregTsf64"; Flags: runhidden waituntilterminated
-Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s /u ""{app}\lotuskey_tsf32.dll"""; Check: IsWin64; RunOnceId: "UnregTsf32"; Flags: runhidden waituntilterminated
+Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s /u ""{app}\lotuskey_tsf32.dll"""; Check: IsWin64 and FileExists(ExpandConstant('{app}\lotuskey_tsf32.dll')); RunOnceId: "UnregTsf32"; Flags: runhidden waituntilterminated
 
 [Code]
 const
-  kLotusKeyMutexName = 'Local\LotusKey_SingleInstance_v1';
+  kLotusKeyMsgClass  = 'LotusKeyHiddenMsgWnd_v1';
+  kWmClose           = $0010;
+  kTsfClsidRegKey    = 'SOFTWARE\Classes\CLSID\{7A3E4C10-9F2B-4B8E-A1D5-6C8F42E90B11}\InprocServer32';
+
+var
+  PrevTsfWasRegistered: Boolean;
+
+function PostMessageW(hWnd: HWND; Msg: UINT; wParam, lParam: LongInt): BOOL;
+  external 'PostMessageW@user32.dll stdcall';
+
+function IsTsfCurrentlyRegistered(): Boolean;
+begin
+  Result := RegKeyExists(HKEY_LOCAL_MACHINE, kTsfClsidRegKey);
+end;
 
 function StopRunningLotusKey(SilentMode: Boolean): Boolean;
 var
   ResultCode: Integer;
+  MsgWnd: HWND;
+  Attempts: Integer;
+  UserName: String;
 begin
   Result := True;
-  if CheckForMutexes(kLotusKeyMutexName) then
+  MsgWnd := FindWindowByClassName(kLotusKeyMsgClass);
+  if MsgWnd <> 0 then
   begin
     if not SilentMode then
     begin
-      if MsgBox('LotusKey is currently running and must be closed before continuing.' #13#10 +
-                'Close LotusKey automatically and continue?',
+      if MsgBox(CustomMessage('CloseRunningPrompt'),
                 mbConfirmation, MB_YESNO) <> IDYES then
       begin
         Result := False;
         Exit;
       end;
     end;
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM LotusKey.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(400);
-  end
-  else
-  begin
-    // Ensure any lingering headless or tray process is terminated cleanly
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM LotusKey.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    PostMessageW(MsgWnd, kWmClose, 0, 0);
+    Attempts := 0;
+    while (FindWindowByClassName(kLotusKeyMsgClass) <> 0) and (Attempts < 20) do
+    begin
+      Sleep(150);
+      Attempts := Attempts + 1;
+    end;
+    if FindWindowByClassName(kLotusKeyMsgClass) <> 0 then
+    begin
+      UserName := GetUserNameString;
+      if UserName <> '' then
+      begin
+        Exec(ExpandConstant('{sys}\taskkill.exe'),
+             '/F /IM LotusKey.exe /FI "USERNAME eq ' + UserName + '"',
+             '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+        Sleep(250);
+      end;
+    end;
   end;
 end;
 
@@ -148,8 +192,33 @@ begin
   end;
 end;
 
+procedure RegisterUpgradedTsfIfNeeded();
+var
+  ResultCode: Integer;
+  Tsf64Path, Tsf32Path: String;
+begin
+  if not PrevTsfWasRegistered or WizardIsTaskSelected('registertsf') then
+    Exit;
+
+  Tsf64Path := ExpandConstant('{app}\lotuskey_tsf64.dll');
+  if FileExists(Tsf64Path) then
+  begin
+    Exec(ExpandConstant('{sys}\regsvr32.exe'), '/s "' + Tsf64Path + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+
+  if IsWin64 then
+  begin
+    Tsf32Path := ExpandConstant('{app}\lotuskey_tsf32.dll');
+    if FileExists(Tsf32Path) then
+    begin
+      Exec(ExpandConstant('{syswow64}\regsvr32.exe'), '/s "' + Tsf32Path + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    end;
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 begin
+  PrevTsfWasRegistered := IsTsfCurrentlyRegistered();
   Result := StopRunningLotusKey(WizardSilent);
 end;
 
@@ -162,6 +231,12 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
   begin
+    if not PrevTsfWasRegistered then
+      PrevTsfWasRegistered := IsTsfCurrentlyRegistered();
     UnregisterExistingTsf();
+  end
+  else if CurStep = ssPostInstall then
+  begin
+    RegisterUpgradedTsfIfNeeded();
   end;
 end;

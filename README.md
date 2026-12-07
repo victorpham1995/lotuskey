@@ -105,6 +105,11 @@ ibus-LotusKey/
 
 ---
 
+## Bảo mật & Ký số / Security & Code Signing
+
+- Chính sách báo cáo lỗ hổng bảo mật & quy trình phát hành: [SECURITY.md](SECURITY.md).
+- Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
 ## Giấy phép / License
 
 [MIT License](LICENSE) — Tác giả: Victor Pham.

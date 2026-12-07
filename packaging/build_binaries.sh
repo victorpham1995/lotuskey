@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compiles the native LotusKey binaries (IBus engine + UInput daemon) without
 # touching the user's desktop session. Used by every packaging target.
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -11,7 +11,8 @@ command -v "$CC_BIN" >/dev/null 2>&1 || CC_BIN="cc"
 cd "$ROOT_DIR"
 mkdir -p bin lib
 
-COMMON_FLAGS="-O2 -s -fno-ident -Wall -Wextra -Wl,--build-id=none -Wl,-z,relro,-z,now"
+COMMON_FLAGS="-O2 -s -fno-ident -Wall -Wextra -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,--build-id=none -Wl,-z,relro,-z,now,-z,noexecstack"
+EXE_PIE_FLAGS="-fPIE -pie"
 RPATHS="-Wl,-rpath,\$ORIGIN -Wl,-rpath,\$ORIGIN/../lib -Wl,-rpath,/usr/lib/lotuskey"
 
 TARGET_TRIPLE="$("$CC_BIN" -dumpmachine 2>/dev/null || uname -m)"
@@ -27,12 +28,14 @@ if [ "${BUILD_CAPI_FROM_SOURCE:-0}" = "1" ] || [ ! -f lib/libLotusKeyCAPI.so ]; 
 elif [[ "$TARGET_TRIPLE" == *musl* ]]; then
     NEED_CAPI_BUILD=1
 else
-    CAPI_MATCH="$(python3 -c "
+    CAPI_MATCH="$(python3 - "$ROOT_DIR" "$TARGET_ARCH" <<'PY' 2>/dev/null || echo 0
 import sys
-sys.path.insert(0, '$ROOT_DIR')
+root_dir, target_arch = sys.argv[1], sys.argv[2]
+sys.path.insert(0, root_dir)
 from config.distro_adapter import DistroAdapter
-print('1' if DistroAdapter.check_binary_arch_compatible('lib/libLotusKeyCAPI.so', '$TARGET_ARCH') else '0')
-" 2>/dev/null || echo 0)"
+print('1' if DistroAdapter.check_binary_arch_compatible('lib/libLotusKeyCAPI.so', target_arch) else '0')
+PY
+)"
     if [ "$CAPI_MATCH" != "1" ]; then
         NEED_CAPI_BUILD=1
     fi
@@ -59,25 +62,29 @@ fi
 ln -sf libLotusKeyCAPI.so lib/libLotusKeyCAPI.so.0
 
 # Prefer the system IBus headers; fall back to the bundled ABI-compatible header.
+read -r -a COMMON_FLAGS_ARR <<< "$COMMON_FLAGS"
+read -r -a EXE_PIE_FLAGS_ARR <<< "$EXE_PIE_FLAGS"
+read -r -a RPATHS_ARR <<< "$RPATHS"
+
 if pkg-config --exists ibus-1.0 2>/dev/null; then
-    IBUS_CFLAGS="$(pkg-config --cflags ibus-1.0)"
-    IBUS_LIBS="$(pkg-config --libs ibus-1.0)"
+    read -r -a IBUS_CFLAGS_ARR <<< "$(pkg-config --cflags ibus-1.0)"
+    read -r -a IBUS_LDFLAGS_ARR <<< "$(pkg-config --libs ibus-1.0)"
 else
-    IBUS_CFLAGS="-Iinclude/ibus_fallback $(pkg-config --cflags glib-2.0 gobject-2.0 gio-2.0)"
-    IBUS_LIBS="-l:libibus-1.0.so.5 $(pkg-config --libs glib-2.0 gobject-2.0 gio-2.0)"
+    read -r -a GLIB_CFLAGS_ARR <<< "$(pkg-config --cflags glib-2.0 gobject-2.0 gio-2.0)"
+    read -r -a GLIB_LDFLAGS_ARR <<< "$(pkg-config --libs glib-2.0 gobject-2.0 gio-2.0)"
+    IBUS_CFLAGS_ARR=("-Iinclude/ibus_fallback" "${GLIB_CFLAGS_ARR[@]}")
+    IBUS_LDFLAGS_ARR=("-l:libibus-1.0.so.5" "${GLIB_LDFLAGS_ARR[@]}")
 fi
 
-# shellcheck disable=SC2086
-"$CC_BIN" $COMMON_FLAGS -Iinclude -Icore $IBUS_CFLAGS \
+"$CC_BIN" "${COMMON_FLAGS_ARR[@]}" "${EXE_PIE_FLAGS_ARR[@]}" -Iinclude -Icore "${IBUS_CFLAGS_ARR[@]}" \
     src/main.c core/lotus_engine_rules.c \
-    -Llib $RPATHS \
-    $IBUS_LIBS -lLotusKeyCAPI \
+    -Llib "${RPATHS_ARR[@]}" \
+    "${IBUS_LDFLAGS_ARR[@]}" -lLotusKeyCAPI \
     -o bin/ibus-engine-lotuskey
 
-# shellcheck disable=SC2086
-"$CC_BIN" $COMMON_FLAGS -Iinclude -Icore \
+"$CC_BIN" "${COMMON_FLAGS_ARR[@]}" "${EXE_PIE_FLAGS_ARR[@]}" -Iinclude -Icore \
     src/uinput_daemon.c core/lotus_engine_rules.c \
-    -Llib $RPATHS -lLotusKeyCAPI \
+    -Llib "${RPATHS_ARR[@]}" -lLotusKeyCAPI \
     -o bin/lotuskey-uinput
 
 if command -v objcopy >/dev/null 2>&1; then

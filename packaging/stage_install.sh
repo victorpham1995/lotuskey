@@ -2,7 +2,7 @@
 # Stages a complete system-wide LotusKey installation into DESTDIR.
 # Shared by the .deb, .rpm, Arch, Void, Alpine, Gentoo, Nix, Flatpak and Snap packages.
 #   usage: stage_install.sh <DESTDIR> [udev_rules_dir]
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -17,6 +17,7 @@ install -dm755 "$DESTDIR$PREFIX/lib/lotuskey" \
                "$DESTDIR$PREFIX/share/lotuskey/config" \
                "$DESTDIR$PREFIX/share/lotuskey/ui" \
                "$DESTDIR$PREFIX/share/lotuskey/assets" \
+               "$DESTDIR$PREFIX/share/lotuskey/icons" \
                "$DESTDIR$PREFIX/share/ibus/component" \
                "$DESTDIR$PREFIX/share/icons/hicolor/scalable/apps" \
                "$DESTDIR$PREFIX/share/applications" \
@@ -36,12 +37,16 @@ install -m644 "$ROOT_DIR/assets/"*.svg \
     "$DESTDIR$PREFIX/share/icons/hicolor/scalable/apps/"
 install -m644 "$ROOT_DIR/assets/"*.svg \
     "$DESTDIR$PREFIX/share/lotuskey/assets/"
+install -m644 "$ROOT_DIR/icons/"*.svg \
+    "$DESTDIR$PREFIX/share/icons/hicolor/scalable/apps/"
+install -m644 "$ROOT_DIR/icons/"*.svg \
+    "$DESTDIR$PREFIX/share/lotuskey/icons/"
 install -m644 "$ROOT_DIR/engine/org.freedesktop.IBus.LotusKey.metainfo.xml" \
     "$DESTDIR$PREFIX/share/metainfo/org.freedesktop.IBus.LotusKey.metainfo.xml"
 
 for pair in "lotuskey-setup:setup_panel.py" "lotuskey-menu:quick_menu.py" "lotuskey-wizard:setup_wizard.py"; do
     name="${pair%%:*}"; script="${pair#*:}"
-    printf '#!/usr/bin/env bash\nexec python3 %s/share/lotuskey/ui/%s "$@"\n' "$PREFIX" "$script" > "$DESTDIR$PREFIX/bin/$name"
+    printf '#!/usr/bin/env bash\nexec python3 "%s/share/lotuskey/ui/%s" "$@"\n' "$PREFIX" "$script" > "$DESTDIR$PREFIX/bin/$name"
     chmod 755 "$DESTDIR$PREFIX/bin/$name"
 done
 install -m755 "$ROOT_DIR/bin/lotuskey-autostart" "$DESTDIR$PREFIX/bin/lotuskey-autostart"

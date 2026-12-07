@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a distro-agnostic tarball with prebuilt binaries + install.sh
 # (works on any glibc >= 2.35 distro: Debian, Ubuntu, Fedora, openSUSE, Arch, Void, Gentoo ...)
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -14,13 +14,14 @@ esac
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 NAME="lotuskey-${VERSION}-linux-${ARCH}"
 WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 echo "=== Building generic tarball: ${NAME}.tar.gz ==="
 [ "${SKIP_COMPILE:-0}" = "1" ] || "$SCRIPT_DIR/build_binaries.sh"
 
 mkdir -p "$WORK_DIR/$NAME"
 cd "$ROOT_DIR"
-cp -a assets bin config engine include lib packaging src ui install.sh setup.sh README.md "$WORK_DIR/$NAME/"
+cp -a assets bin config core engine icons include lib packaging src ui install.sh setup.sh README.md "$WORK_DIR/$NAME/"
 if [ -f "$ROOT_DIR/flake.nix" ]; then
     cp -a "$ROOT_DIR/flake.nix" "$WORK_DIR/$NAME/"
 fi
