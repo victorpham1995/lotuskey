@@ -1,4 +1,5 @@
 #include "settings_window.h"
+#include "ui_a11y_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -37,11 +38,14 @@ std::string trim_copy_sw(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+bool contains_ci_lower_needle_sw(const std::string& haystack, const std::string& lower_needle) {
+    if (lower_needle.empty()) return true;
+    return WinConfigManager::to_lower_ascii(haystack).find(lower_needle) != std::string::npos;
+}
+
 bool contains_ci_sw(const std::string& haystack, const std::string& needle) {
     if (needle.empty()) return true;
-    std::string h = WinConfigManager::to_lower_ascii(haystack);
-    std::string n = WinConfigManager::to_lower_ascii(needle);
-    return h.find(n) != std::string::npos;
+    return contains_ci_lower_needle_sw(haystack, WinConfigManager::to_lower_ascii(needle));
 }
 
 std::wstring str_expand_label(LotusLang lang, bool expanded) {
@@ -116,6 +120,106 @@ std::wstring restore_key_label_sw(LotusLang lang, int mode) {
     if (mode == LOTUS_RESTORE_KEY_SHIFT_BACKSPACE) return ui_str(lang, LOTUS_STR_RK_SHIFT_BS);
     if (mode == LOTUS_RESTORE_KEY_NONE) return ui_str(lang, LOTUS_STR_RK_NONE);
     return ui_str(lang, LOTUS_STR_RK_ESC);
+}
+
+constexpr int kMacroListVisibleRows = 3;
+
+LotusMacroHotkey effective_macro_hotkey_sw(const WinConfig& cfg) {
+    LotusMacroHotkey hk = cfg.macro_trigger_hotkey;
+    if (hk.vk_code == 0u || hk.canonical[0] == '\0') {
+        if (!lotus_macro_hotkey_parse(cfg.macro_trigger_key.c_str(), &hk)) {
+            lotus_macro_hotkey_parse("Tab", &hk);
+        }
+    }
+    return hk;
+}
+
+bool macro_hotkey_matches_preset_sw(const LotusMacroHotkey& hk, const char* preset_str) {
+    LotusMacroHotkey target{};
+    if (!lotus_macro_hotkey_parse(preset_str, &target)) {
+        return false;
+    }
+    return hk.mods == target.mods && hk.vk_code == target.vk_code;
+}
+
+std::wstring format_macro_hotkey_display_sw(const LotusMacroHotkey& hk) {
+    char disp[64]{};
+    lotus_macro_hotkey_format_display(hk.mods, hk.vk_code, disp, sizeof(disp));
+    if (disp[0] == '\0') {
+        return L"Tab";
+    }
+    return utf8_to_wstring(disp);
+}
+
+bool is_modifier_vk_sw(uint32_t vk) {
+    switch (vk) {
+        case VK_SHIFT:
+        case VK_LSHIFT:
+        case VK_RSHIFT:
+        case VK_CONTROL:
+        case VK_LCONTROL:
+        case VK_RCONTROL:
+        case VK_MENU:
+        case VK_LMENU:
+        case VK_RMENU:
+        case VK_LWIN:
+        case VK_RWIN:
+            return true;
+        default:
+            return false;
+    }
+}
+
+uint32_t query_held_macro_mods_sw(WPARAM current_vk, bool is_keydown, LPARAM lParam, bool* out_win_held) {
+    auto key_down = [](int vk) -> bool {
+        return (GetKeyState(vk) & 0x8000) != 0;
+    };
+    bool ctrl = key_down(VK_CONTROL) || key_down(VK_LCONTROL) || key_down(VK_RCONTROL);
+    bool alt = key_down(VK_MENU) || key_down(VK_LMENU) || key_down(VK_RMENU) || ((lParam & (1LL << 29)) != 0);
+    bool shift = key_down(VK_SHIFT) || key_down(VK_LSHIFT) || key_down(VK_RSHIFT);
+    bool win = key_down(VK_LWIN) || key_down(VK_RWIN);
+
+    if (is_keydown) {
+        if (current_vk == VK_CONTROL || current_vk == VK_LCONTROL || current_vk == VK_RCONTROL) ctrl = true;
+        if (current_vk == VK_MENU || current_vk == VK_LMENU || current_vk == VK_RMENU) alt = true;
+        if (current_vk == VK_SHIFT || current_vk == VK_LSHIFT || current_vk == VK_RSHIFT) shift = true;
+        if (current_vk == VK_LWIN || current_vk == VK_RWIN) win = true;
+    }
+
+    uint32_t mods = 0u;
+    if (ctrl) mods |= LOTUS_MOD_CTRL;
+    if (alt) mods |= LOTUS_MOD_ALT;
+    if (shift) mods |= LOTUS_MOD_SHIFT;
+    if (out_win_held) *out_win_held = win;
+    return mods;
+}
+
+std::wstring format_modifier_preview_sw(uint32_t mods, bool win_held) {
+    std::wstring s;
+    auto append = [&](const wchar_t* part) {
+        if (!s.empty()) s += L" + ";
+        s += part;
+    };
+    if (mods & LOTUS_MOD_CTRL) append(L"Ctrl");
+    if (mods & LOTUS_MOD_ALT) append(L"Alt");
+    if (mods & LOTUS_MOD_SHIFT) append(L"Shift");
+    if (win_held) append(L"Win");
+    if (!s.empty()) s += L" + ...";
+    return s;
+}
+
+LotusStringId hotkey_error_string_id_sw(LotusHotkeyValidationStatus st) {
+    switch (st) {
+        case LOTUS_HOTKEY_ERR_PLAIN_ALNUM: return LOTUS_STR_ERR_HOTKEY_PLAIN_ALNUM;
+        case LOTUS_HOTKEY_ERR_EDIT_NAV:    return LOTUS_STR_ERR_HOTKEY_EDIT_NAV;
+        case LOTUS_HOTKEY_ERR_OS_RESERVED: return LOTUS_STR_ERR_HOTKEY_OS_RESERVED;
+        case LOTUS_HOTKEY_ERR_INVALID:
+        default:                           return LOTUS_STR_ERR_HOTKEY_INVALID;
+    }
+}
+
+bool is_macro_preset_id_sw(SettingsItemId id) {
+    return id >= SettingsItemId::MacroPresetTab && id <= SettingsItemId::MacroPresetF2;
 }
 
 Gdiplus::Color to_gdip(uint32_t rgb, uint8_t alpha = 255) {
@@ -214,7 +318,12 @@ SettingsLayout compute_settings_layout(
     int selected_excluded_idx,
     int selected_special_idx,
     const std::wstring& macro_error_msg,
-    UINT dpi
+    UINT dpi,
+    bool macro_hotkey_recording,
+    const std::wstring& macro_hotkey_preview,
+    const std::wstring& macro_hotkey_feedback,
+    bool macro_hotkey_is_error,
+    bool macro_hotkey_is_warn
 ) {
     if (dpi < 96) dpi = 96;
     LotusLang lang = lotus_lang_from_str(cfg.ui_lang.c_str());
@@ -239,8 +348,9 @@ SettingsLayout compute_settings_layout(
     layout.dpi = dpi;
     layout.expanded = expanded;
     layout.active_tab = active_tab;
+    layout.macro_hotkey_recording = macro_hotkey_recording;
 
-    auto add_edit = [&](SettingsEditId id, const RECT& frame, bool vis, const std::wstring& cue) {
+    auto add_edit = [&](SettingsEditId id, const RECT& frame, bool vis, const std::wstring& cue, bool enabled = true) {
         const int epad_x = ui_scale_dip(8, dpi);
         const int epad_y = ui_scale_dip(5, dpi);
         SettingsEditPlacement ep;
@@ -253,6 +363,7 @@ SettingsLayout compute_settings_layout(
             frame.bottom - epad_y
         };
         ep.visible = vis;
+        ep.enabled = enabled;
         ep.cue_text = cue;
         layout.edits.push_back(std::move(ep));
     };
@@ -262,13 +373,16 @@ SettingsLayout compute_settings_layout(
                                  int count,
                                  const SettingsItemId* ids,
                                  const std::wstring* labels,
-                                 const bool* selected_flags) {
-        RECT track_rc{ ctrl_x, row_y, ctrl_x + ctrl_w, row_y + row_h };
+                                 const bool* selected_flags,
+                                 bool enabled = true,
+                                 int custom_row_h = 0) {
+        const int h_use = (custom_row_h > 0) ? custom_row_h : row_h;
+        RECT track_rc{ ctrl_x, row_y, ctrl_x + ctrl_w, row_y + h_use };
         layout.segmented_tracks.push_back(track_rc);
 
         const int seg_inner_w = ctrl_w - track_pad * 2;
         const int pw = (seg_inner_w - seg_gap * (count - 1)) / count;
-        RECT lbl_rc{ pad_x, row_y, pad_x + label_col, row_y + row_h };
+        RECT lbl_rc{ pad_x, row_y, pad_x + label_col, row_y + h_use };
 
         int px = ctrl_x + track_pad;
         for (int i = 0; i < count; ++i) {
@@ -276,7 +390,7 @@ SettingsLayout compute_settings_layout(
             p.id = ids[i];
             p.kind = SettingsItemKind::SegmentedPill;
             int right_x = (i == count - 1) ? (ctrl_x + ctrl_w - track_pad) : (px + pw);
-            p.rect = RECT{ px, row_y + track_pad, right_x, row_y + row_h - track_pad };
+            p.rect = RECT{ px, row_y + track_pad, right_x, row_y + h_use - track_pad };
             if (i == 0 && !row_label.empty()) {
                 p.label_rect = lbl_rc;
                 p.has_label = true;
@@ -284,6 +398,8 @@ SettingsLayout compute_settings_layout(
             }
             p.label = labels[i];
             p.selected = selected_flags[i];
+            p.enabled = enabled;
+            p.muted = !enabled;
             layout.items.push_back(std::move(p));
             px += pw + seg_gap;
         }
@@ -306,7 +422,7 @@ SettingsLayout compute_settings_layout(
             y + (hdr_h + icon_sz) / 2
         };
 
-        const int sw_w = ui_scale_dip(174, dpi);
+        const int sw_w = ui_scale_dip(198, dpi);
         const int sw_h = ui_scale_dip(28, dpi);
         const int sw_x = width_px - pad_x - sw_w;
         const int sw_y = y + (hdr_h - sw_h) / 2;
@@ -495,36 +611,183 @@ SettingsLayout compute_settings_layout(
                 y += chk_h + (i < 6 ? ui_scale_dip(2, dpi) : 0);
             }
         } else if (active_tab == SettingsTab::Macros) {
-            struct MacroToggle {
-                SettingsItemId id;
-                bool checked;
-                LotusStringId str_id;
-            };
-            const MacroToggle mtogs[3] = {
-                { SettingsItemId::OptMacroEnable, cfg.macro_enabled,         LOTUS_STR_OPT_MACRO_ENABLE },
-                { SettingsItemId::OptMacroCap,    cfg.auto_capitalize_macro, LOTUS_STR_OPT_MACRO_CAP },
-                { SettingsItemId::OptMacroOff,    cfg.macro_in_off_mode,     LOTUS_STR_OPT_MACRO_OFF }
-            };
-            for (const auto& mt : mtogs) {
+            const bool sub_enabled = cfg.macro_enabled;
+            const bool is_hotkey_mode = (cfg.macro_trigger_mode == LOTUS_MACRO_TRIGGER_HOTKEY);
+            const int m_chk_h = ui_scale_dip(22, dpi);
+            const int m_row_h = ui_scale_dip(26, dpi);
+            const int m_chip_h = ui_scale_dip(22, dpi);
+            const int m_gap = ui_scale_dip(5, dpi);
+
+            // Master switch: Bật gõ tắt
+            {
                 SettingsItemRect chk;
-                chk.id = mt.id;
+                chk.id = SettingsItemId::OptMacroEnable;
                 chk.kind = SettingsItemKind::Checkbox;
-                chk.rect = RECT{ pad_x, y, pad_x + inner_w, y + chk_h };
-                chk.checked = mt.checked;
-                chk.label = ui_str(lang, mt.str_id);
+                chk.rect = RECT{ pad_x, y, pad_x + inner_w, y + m_chk_h };
+                chk.checked = cfg.macro_enabled;
+                chk.label = ui_str(lang, LOTUS_STR_OPT_MACRO_ENABLE);
                 layout.items.push_back(std::move(chk));
-                y += chk_h + ui_scale_dip(2, dpi);
+                y += m_chk_h + ui_scale_dip(4, dpi);
             }
-            y += ui_scale_dip(4, dpi);
+
+            // Trigger mode segmented row: Tự động | Phím tắt
+            {
+                const SettingsItemId mode_ids[2] = {
+                    SettingsItemId::MacroModeAuto,
+                    SettingsItemId::MacroModeHotkey
+                };
+                const std::wstring mode_lbls[2] = {
+                    ui_str(lang, LOTUS_STR_MACRO_MODE_AUTO),
+                    ui_str(lang, LOTUS_STR_MACRO_MODE_HOTKEY)
+                };
+                const bool mode_sel[2] = { !is_hotkey_mode, is_hotkey_mode };
+                add_segmented_row(
+                    y,
+                    ui_str_clean(lang, LOTUS_STR_LBL_MACRO_TRIGGER_MODE),
+                    2,
+                    mode_ids,
+                    mode_lbls,
+                    mode_sel,
+                    sub_enabled,
+                    m_row_h
+                );
+                y += m_row_h + m_gap;
+            }
+
+            if (is_hotkey_mode) {
+                const LotusMacroHotkey eff_hk = effective_macro_hotkey_sw(cfg);
+                const std::wstring hk_disp = format_macro_hotkey_display_sw(eff_hk);
+
+                // Phím kích hoạt: [MacroHotkeyRecorder] [Đặt lại]
+                {
+                    const int btn_gap = ui_scale_dip(6, dpi);
+                    const int reset_w = ui_scale_dip(62, dpi);
+                    const int rec_w = std::max(ui_scale_dip(80, dpi), ctrl_w - reset_w - btn_gap);
+
+                    SettingsItemRect rec;
+                    rec.id = SettingsItemId::MacroHotkeyRecorder;
+                    rec.kind = SettingsItemKind::HotkeyRecorder;
+                    rec.rect = RECT{ ctrl_x, y, ctrl_x + rec_w, y + m_row_h };
+                    rec.label_rect = RECT{ pad_x, y, pad_x + label_col, y + m_row_h };
+                    rec.has_label = true;
+                    rec.enabled = sub_enabled;
+                    rec.muted = !sub_enabled;
+                    rec.selected = (sub_enabled && macro_hotkey_recording);
+                    rec.label = ui_str_clean(lang, LOTUS_STR_LBL_MACRO_TRIGGER_KEY);
+                    if (sub_enabled && macro_hotkey_recording) {
+                        rec.value_text = !macro_hotkey_preview.empty()
+                            ? macro_hotkey_preview
+                            : ui_str(lang, LOTUS_STR_MACRO_KEY_RECORDING);
+                    } else {
+                        rec.value_text = hk_disp;
+                    }
+                    layout.items.push_back(std::move(rec));
+
+                    SettingsItemRect rst;
+                    rst.id = SettingsItemId::BtnMacroHotkeyReset;
+                    rst.kind = SettingsItemKind::ActionButton;
+                    rst.rect = RECT{ ctrl_x + rec_w + btn_gap, y, ctrl_x + ctrl_w, y + m_row_h };
+                    rst.enabled = sub_enabled;
+                    rst.muted = !sub_enabled;
+                    rst.label = ui_str(lang, LOTUS_STR_BTN_MACRO_KEY_RESET);
+                    layout.items.push_back(std::move(rst));
+
+                    y += m_row_h + m_gap;
+                }
+
+                // Gợi ý nhanh: [Tab] [Ctrl + Space] [Shift + Space] [Alt + Space] [F2]
+                {
+                    struct PresetDef {
+                        SettingsItemId id;
+                        const char* canonical;
+                        const wchar_t* label;
+                        int weight;
+                    };
+                    const PresetDef presets[5] = {
+                        { SettingsItemId::MacroPresetTab,        "Tab",         L"Tab",           36 },
+                        { SettingsItemId::MacroPresetCtrlSpace,  "Ctrl+Space",  L"Ctrl + Space",  78 },
+                        { SettingsItemId::MacroPresetShiftSpace, "Shift+Space", L"Shift + Space", 84 },
+                        { SettingsItemId::MacroPresetAltSpace,   "Alt+Space",   L"Alt + Space",   70 },
+                        { SettingsItemId::MacroPresetF2,         "F2",          L"F2",            28 }
+                    };
+                    const int chip_gap = ui_scale_dip(4, dpi);
+                    const int avail_w = ctrl_w - chip_gap * 4;
+                    const int total_weight = 36 + 78 + 84 + 70 + 28;
+                    int px = ctrl_x;
+                    for (int i = 0; i < 5; ++i) {
+                        int cw = (i == 4)
+                            ? ((ctrl_x + ctrl_w) - px)
+                            : MulDiv(avail_w, presets[i].weight, total_weight);
+                        SettingsItemRect chip;
+                        chip.id = presets[i].id;
+                        chip.kind = SettingsItemKind::ActionButton;
+                        chip.rect = RECT{ px, y, px + cw, y + m_chip_h };
+                        if (i == 0) {
+                            chip.label_rect = RECT{ pad_x, y, pad_x + label_col, y + m_chip_h };
+                            chip.has_label = true;
+                            chip.value_text = ui_str_clean(lang, LOTUS_STR_LBL_MACRO_KEY_PRESETS);
+                        }
+                        chip.label = presets[i].label;
+                        chip.selected = macro_hotkey_matches_preset_sw(eff_hk, presets[i].canonical);
+                        chip.enabled = sub_enabled;
+                        chip.muted = !sub_enabled;
+                        layout.items.push_back(std::move(chip));
+                        px += cw + chip_gap;
+                    }
+                    y += m_chip_h + m_gap;
+                }
+
+                // Inline helper / warning / error feedback
+                layout.macro_hotkey_is_error = macro_hotkey_is_error;
+                layout.macro_hotkey_is_warn = (!macro_hotkey_is_error && macro_hotkey_is_warn);
+                layout.macro_hotkey_hint_text = !macro_hotkey_feedback.empty()
+                    ? macro_hotkey_feedback
+                    : ui_str(lang, LOTUS_STR_HINT_MACRO_HOTKEY);
+                const int hint_h = (layout.macro_hotkey_is_error || layout.macro_hotkey_is_warn)
+                    ? ui_scale_dip(26, dpi)
+                    : ui_scale_dip(18, dpi);
+                layout.macro_hotkey_hint_rect = RECT{ pad_x, y, pad_x + inner_w, y + hint_h };
+                y += hint_h + m_gap;
+            } else {
+                layout.macro_hotkey_is_error = false;
+                layout.macro_hotkey_is_warn = false;
+                layout.macro_hotkey_hint_text = ui_str(lang, LOTUS_STR_HINT_MACRO_AUTO);
+                const int hint_h = ui_scale_dip(18, dpi);
+                layout.macro_hotkey_hint_rect = RECT{ pad_x, y, pad_x + inner_w, y + hint_h };
+                y += hint_h + m_gap;
+            }
+
+            layout.divider_ys.push_back(y);
+            y += ui_scale_dip(6, dpi);
+
+            // Secondary options: Tự động viết hoa / Gõ tắt cả khi tắt tiếng Việt
+            {
+                const SettingsItemId sec_ids[2] = { SettingsItemId::OptMacroCap, SettingsItemId::OptMacroOff };
+                const bool sec_chk[2] = { cfg.auto_capitalize_macro, cfg.macro_in_off_mode };
+                const LotusStringId sec_str[2] = { LOTUS_STR_OPT_MACRO_CAP, LOTUS_STR_OPT_MACRO_OFF };
+                for (int i = 0; i < 2; ++i) {
+                    SettingsItemRect chk;
+                    chk.id = sec_ids[i];
+                    chk.kind = SettingsItemKind::Checkbox;
+                    chk.rect = RECT{ pad_x, y, pad_x + inner_w, y + m_chk_h };
+                    chk.checked = sec_chk[i];
+                    chk.enabled = sub_enabled;
+                    chk.muted = !sub_enabled;
+                    chk.label = ui_str(lang, sec_str[i]);
+                    layout.items.push_back(std::move(chk));
+                    y += m_chk_h + (i == 0 ? ui_scale_dip(2, dpi) : ui_scale_dip(4, dpi));
+                }
+            }
 
             // Search box
             add_edit(
                 SettingsEditId::MacroSearch,
-                RECT{ pad_x, y, pad_x + inner_w, y + row_h },
+                RECT{ pad_x, y, pad_x + inner_w, y + m_row_h },
                 true,
-                ui_str(lang, LOTUS_STR_PH_MACRO_SEARCH)
+                ui_str(lang, LOTUS_STR_PH_MACRO_SEARCH),
+                sub_enabled
             );
-            y += row_h + row_gap;
+            y += m_row_h + m_gap;
 
             // Key + Val + Add/Del buttons
             {
@@ -537,54 +800,60 @@ SettingsLayout compute_settings_layout(
 
                 add_edit(
                     SettingsEditId::MacroKey,
-                    RECT{ pad_x, y, pad_x + key_w, y + row_h },
+                    RECT{ pad_x, y, pad_x + key_w, y + m_row_h },
                     true,
-                    ui_str(lang, LOTUS_STR_PH_MACRO_KEY)
+                    ui_str(lang, LOTUS_STR_PH_MACRO_KEY),
+                    sub_enabled
                 );
                 add_edit(
                     SettingsEditId::MacroVal,
-                    RECT{ val_x, y, val_x + val_w, y + row_h },
+                    RECT{ val_x, y, val_x + val_w, y + m_row_h },
                     true,
-                    ui_str(lang, LOTUS_STR_PH_MACRO_VAL)
+                    ui_str(lang, LOTUS_STR_PH_MACRO_VAL),
+                    sub_enabled
                 );
 
                 SettingsItemRect add_b;
                 add_b.id = SettingsItemId::BtnMacroAdd;
                 add_b.kind = SettingsItemKind::ActionButton;
-                add_b.rect = RECT{ val_x + val_w + g, y, val_x + val_w + g + btn_add_w, y + row_h };
+                add_b.rect = RECT{ val_x + val_w + g, y, val_x + val_w + g + btn_add_w, y + m_row_h };
                 add_b.primary_accent = false;
+                add_b.enabled = sub_enabled;
+                add_b.muted = !sub_enabled;
                 add_b.label = ui_str(lang, LOTUS_STR_BTN_MACRO_ADD);
                 layout.items.push_back(std::move(add_b));
 
                 SettingsItemRect del_b;
                 del_b.id = SettingsItemId::BtnMacroDel;
                 del_b.kind = SettingsItemKind::ActionButton;
-                del_b.rect = RECT{ pad_x + inner_w - btn_del_w, y, pad_x + inner_w, y + row_h };
-                del_b.enabled = (selected_macro_idx >= 0 && static_cast<size_t>(selected_macro_idx) < macros.count);
+                del_b.rect = RECT{ pad_x + inner_w - btn_del_w, y, pad_x + inner_w, y + m_row_h };
+                del_b.enabled = sub_enabled && (selected_macro_idx >= 0 && static_cast<size_t>(selected_macro_idx) < macros.count);
                 del_b.interactive = del_b.enabled;
+                del_b.muted = !sub_enabled;
                 del_b.label = ui_str(lang, LOTUS_STR_BTN_MACRO_DEL);
                 layout.items.push_back(std::move(del_b));
 
-                y += row_h + ui_scale_dip(5, dpi);
+                y += m_row_h + m_gap;
             }
 
             if (!macro_error_msg.empty()) {
                 const int err_h = ui_scale_dip(22, dpi);
                 layout.macro_error_rect = RECT{ pad_x, y, pad_x + inner_w, y + err_h };
-                y += err_h + ui_scale_dip(5, dpi);
+                y += err_h + m_gap;
             }
 
-            // Filtered macro list (up to 4 visible rows)
+            // Filtered macro list (up to kMacroListVisibleRows visible rows)
+            const std::string macro_filter_lower = WinConfigManager::to_lower_ascii(macro_filter_utf8);
             for (size_t i = 0; i < macros.count && i < LOTUS_MAX_MACROS; ++i) {
-                if (macro_filter_utf8.empty() ||
-                    contains_ci_sw(macros.entries[i].key, macro_filter_utf8) ||
-                    contains_ci_sw(macros.entries[i].val, macro_filter_utf8)) {
+                if (macro_filter_lower.empty() ||
+                    contains_ci_lower_needle_sw(macros.entries[i].key, macro_filter_lower) ||
+                    contains_ci_lower_needle_sw(macros.entries[i].val, macro_filter_lower)) {
                     layout.filtered_macro_indices.push_back(static_cast<int>(i));
                 }
             }
 
-            const int list_row_h = ui_scale_dip(22, dpi);
-            const int vis_rows = 4;
+            const int list_row_h = ui_scale_dip(21, dpi);
+            const int vis_rows = kMacroListVisibleRows;
             const int list_h = list_row_h * vis_rows + ui_scale_dip(4, dpi);
             layout.macro_list_rect = RECT{ pad_x, y, pad_x + inner_w, y + list_h };
 
@@ -604,11 +873,40 @@ SettingsLayout compute_settings_layout(
                 };
                 row.extra_index = m_idx;
                 row.selected = (m_idx == selected_macro_idx);
+                row.enabled = sub_enabled;
+                row.muted = !sub_enabled;
                 row.label = utf8_to_wstring(macros.entries[m_idx].key);
                 row.value_text = utf8_to_wstring(macros.entries[m_idx].val);
                 layout.items.push_back(std::move(row));
             }
-            y += list_h;
+            y += list_h + m_gap;
+
+            // Macro Import / Export row
+            {
+                const int g = ui_scale_dip(6, dpi);
+                const int btn_w = (inner_w - g) / 2;
+
+                SettingsItemRect imp_b;
+                imp_b.id = SettingsItemId::BtnMacroImport;
+                imp_b.kind = SettingsItemKind::ActionButton;
+                imp_b.rect = RECT{ pad_x, y, pad_x + btn_w, y + m_row_h };
+                imp_b.enabled = sub_enabled;
+                imp_b.muted = !sub_enabled;
+                imp_b.label = ui_str(lang, LOTUS_STR_BTN_MACRO_IMPORT);
+                layout.items.push_back(std::move(imp_b));
+
+                SettingsItemRect exp_b;
+                exp_b.id = SettingsItemId::BtnMacroExport;
+                exp_b.kind = SettingsItemKind::ActionButton;
+                exp_b.rect = RECT{ pad_x + btn_w + g, y, pad_x + inner_w, y + m_row_h };
+                exp_b.enabled = sub_enabled && (macros.count > 0);
+                exp_b.interactive = exp_b.enabled;
+                exp_b.muted = !sub_enabled;
+                exp_b.label = ui_str(lang, LOTUS_STR_BTN_MACRO_EXPORT);
+                layout.items.push_back(std::move(exp_b));
+
+                y += m_row_h;
+            }
         } else if (active_tab == SettingsTab::Apps) {
             {
                 SettingsItemRect papp;
@@ -917,6 +1215,8 @@ SettingsLayout compute_settings_layout(
                 br_c.kind = SettingsItemKind::Checkbox;
                 br_c.rect = RECT{ pad_x + sub_indent, y, pad_x + col_w, y + chk_h };
                 br_c.checked = cfg.ime_browser;
+                br_c.enabled = cfg.use_ime;
+                br_c.muted = !cfg.use_ime;
                 br_c.label = ui_str(lang, LOTUS_STR_OPT_IME_BROWSER);
                 layout.items.push_back(std::move(br_c));
 
@@ -925,6 +1225,8 @@ SettingsLayout compute_settings_layout(
                 uwp_c.kind = SettingsItemKind::Checkbox;
                 uwp_c.rect = RECT{ col2_x, y, pad_x + inner_w, y + chk_h };
                 uwp_c.checked = cfg.ime_uwp;
+                uwp_c.enabled = cfg.use_ime;
+                uwp_c.muted = !cfg.use_ime;
                 uwp_c.label = ui_str(lang, LOTUS_STR_OPT_IME_UWP);
                 layout.items.push_back(std::move(uwp_c));
                 y += chk_h;
@@ -1037,12 +1339,16 @@ bool SettingsWindow::create(HINSTANCE hinstance, HWND owner_hwnd) {
 }
 
 void SettingsWindow::destroy() {
+    cancel_macro_hotkey_recording(false);
+    a11y_slot_.detach();
     dropdown_.dismiss();
     if (hwnd_) {
         HWND w = hwnd_;
         hwnd_ = nullptr;
         DestroyWindow(w);
     }
+    backbuffer_.release();
+    font_cache_.release();
     destroy_window_app_icons(app_icon_big_, app_icon_small_);
     if (edit_font_) {
         DeleteObject(edit_font_);
@@ -1086,29 +1392,47 @@ void SettingsWindow::create_child_edits() {
 }
 
 void SettingsWindow::update_edit_styles_and_fonts() {
-    if (edit_font_) {
-        DeleteObject(edit_font_);
-        edit_font_ = nullptr;
+    if (has_last_edit_style_ &&
+        last_edit_font_dpi_ == dpi_ &&
+        last_edit_bg_rgb_ == app_tokens_.bg_input &&
+        last_edit_dark_ == app_tokens_.is_dark) {
+        return;
     }
-    edit_font_ = CreateFontW(
-        -ui_scale_dip(12, dpi_), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
-    );
-    if (edit_bg_brush_) {
-        DeleteObject(edit_bg_brush_);
+
+    if (!has_last_edit_style_ || last_edit_font_dpi_ != dpi_ || !edit_font_) {
+        if (edit_font_) {
+            DeleteObject(edit_font_);
+            edit_font_ = nullptr;
+        }
+        edit_font_ = CreateFontW(
+            -ui_scale_dip(12, dpi_), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
+        );
     }
-    edit_bg_brush_ = create_theme_brush(app_tokens_.bg_input);
+    if (!has_last_edit_style_ || last_edit_bg_rgb_ != app_tokens_.bg_input || !edit_bg_brush_) {
+        if (edit_bg_brush_) {
+            DeleteObject(edit_bg_brush_);
+        }
+        edit_bg_brush_ = create_theme_brush(app_tokens_.bg_input);
+    }
 
     for (int i = 0; i < 6; ++i) {
         HWND ed = edit_ctrls_[i];
         if (!ed) continue;
-        if (edit_font_) {
+        if (edit_font_ && (!has_last_edit_style_ || last_edit_font_dpi_ != dpi_)) {
             SendMessageW(ed, WM_SETFONT, reinterpret_cast<WPARAM>(edit_font_), TRUE);
         }
-        apply_dark_mode_to_child_control(ed, app_tokens_.is_dark);
+        if (!has_last_edit_style_ || last_edit_dark_ != app_tokens_.is_dark) {
+            apply_dark_mode_to_child_control(ed, app_tokens_.is_dark);
+        }
         InvalidateRect(ed, nullptr, TRUE);
     }
+
+    last_edit_font_dpi_ = dpi_;
+    last_edit_bg_rgb_ = app_tokens_.bg_input;
+    last_edit_dark_ = app_tokens_.is_dark;
+    has_last_edit_style_ = true;
 }
 
 void SettingsWindow::sync_edit_placements_and_cues() {
@@ -1129,6 +1453,7 @@ void SettingsWindow::sync_edit_placements_and_cues() {
                 std::max(10, static_cast<int>(ep.edit_rect.bottom - ep.edit_rect.top)),
                 SWP_NOZORDER | SWP_NOACTIVATE
             );
+            EnableWindow(ed, ep.enabled ? TRUE : FALSE);
             SendMessageW(ed, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(ep.cue_text.c_str()));
             ShowWindow(ed, SW_SHOW);
         } else {
@@ -1175,6 +1500,8 @@ void SettingsWindow::show(
     dpi_ = (dpi >= 96) ? dpi : 96;
     expanded_ = !cfg_.compact_mode;
     macro_error_.clear();
+    cancel_macro_hotkey_recording(false);
+    sync_macro_hotkey_warning_from_config();
 
     if (!hwnd_ && !create(hinstance_, owner_hwnd_)) return;
 
@@ -1202,14 +1529,17 @@ void SettingsWindow::show(
         ShowWindow(hwnd_, SW_RESTORE);
     }
     SetForegroundWindow(hwnd_);
+    SetFocus(hwnd_);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SettingsWindow::hide() {
+    cancel_macro_hotkey_recording(true);
     dropdown_.dismiss();
     if (hwnd_ && IsWindowVisible(hwnd_)) {
         ShowWindow(hwnd_, SW_HIDE);
     }
+    backbuffer_.release();
 }
 
 bool SettingsWindow::is_visible() const {
@@ -1222,19 +1552,49 @@ void SettingsWindow::update_state(
     const LotusThemeTokens& app_tokens,
     const LotusThemeTokens& tray_tokens
 ) {
+    bool lang_changed = (WinConfigManager::to_lower_ascii(cfg_.ui_lang) != WinConfigManager::to_lower_ascii(cfg.ui_lang));
+    bool theme_changed = (app_tokens_.is_dark != app_tokens.is_dark) ||
+                         (app_tokens_.bg_window != app_tokens.bg_window) ||
+                         (app_tokens_.bg_input != app_tokens.bg_input) ||
+                         (app_tokens_.text_primary != app_tokens.text_primary) ||
+                         (app_tokens_.accent_solid != app_tokens.accent_solid) ||
+                         (cfg_.theme.surface_style != cfg.theme.surface_style);
     cfg_ = cfg;
     WinConfigManager::normalize(cfg_);
     macros_ = macros;
     app_tokens_ = app_tokens;
     tray_tokens_ = tray_tokens;
     expanded_ = !cfg_.compact_mode;
-    if (!hwnd_) return;
+    if (!cfg_.macro_enabled || cfg_.macro_trigger_mode != LOTUS_MACRO_TRIGGER_HOTKEY || !expanded_) {
+        cancel_macro_hotkey_recording(false);
+    }
+    if (!macro_hotkey_is_error_ || lang_changed) {
+        sync_macro_hotkey_warning_from_config();
+    }
+    if (!hwnd_) {
+        layout_ = compute_settings_layout(
+            cfg_, macros_, expanded_, active_tab_, macro_filter_,
+            macro_scroll_, excluded_scroll_, special_scroll_,
+            selected_macro_idx_, selected_excluded_idx_, selected_special_idx_,
+            macro_error_, dpi_,
+            macro_hotkey_recording_, macro_hotkey_preview_, macro_hotkey_feedback_,
+            macro_hotkey_is_error_, macro_hotkey_is_warn_
+        );
+        return;
+    }
     LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
-    SetWindowTextW(hwnd_, ui_str(lang, LOTUS_STR_SETTINGS_TITLE).c_str());
-    update_edit_styles_and_fonts();
-    sync_hex_edit_from_config();
+    if (lang_changed) {
+        SetWindowTextW(hwnd_, ui_str(lang, LOTUS_STR_SETTINGS_TITLE).c_str());
+    }
+    if (theme_changed) {
+        update_edit_styles_and_fonts();
+        apply_chrome();
+    }
+    HWND hex_ed = edit_ctrls_[static_cast<int>(SettingsEditId::AccentHexInput)];
+    if (GetFocus() != hex_ed) {
+        sync_hex_edit_from_config();
+    }
     rebuild_layout_and_resize();
-    apply_chrome();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -1250,11 +1610,22 @@ void SettingsWindow::refresh_theme(
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void SettingsWindow::set_dpi(UINT dpi) {
+void SettingsWindow::set_dpi(UINT dpi, const RECT* suggested_rect) {
     if (dpi < 96) dpi = 96;
-    if (dpi_ == dpi) return;
+    if (dpi_ == dpi && !suggested_rect) return;
     dpi_ = dpi;
     if (!hwnd_) return;
+    if (suggested_rect) {
+        SetWindowPos(
+            hwnd_,
+            nullptr,
+            suggested_rect->left,
+            suggested_rect->top,
+            suggested_rect->right - suggested_rect->left,
+            suggested_rect->bottom - suggested_rect->top,
+            SWP_NOZORDER | SWP_NOACTIVATE
+        );
+    }
     apply_window_app_icon(hwnd_, hinstance_, dpi_, app_icon_big_, app_icon_small_);
     update_edit_styles_and_fonts();
     rebuild_layout_and_resize();
@@ -1262,20 +1633,65 @@ void SettingsWindow::set_dpi(UINT dpi) {
 }
 
 void SettingsWindow::set_expanded(bool expanded) {
+    if (!expanded) {
+        cancel_macro_hotkey_recording(true);
+    }
     expanded_ = expanded;
     cfg_.compact_mode = !expanded;
+    focused_idx_ = -1;
     rebuild_layout_and_resize();
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SettingsWindow::set_active_tab(SettingsTab tab) {
+    if (tab != active_tab_) {
+        cancel_macro_hotkey_recording(true);
+    }
     active_tab_ = tab;
     if (!expanded_) {
         expanded_ = true;
         cfg_.compact_mode = false;
     }
+    focused_idx_ = -1;
     rebuild_layout_and_resize();
-    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+    if (hwnd_) {
+        NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, hwnd_, OBJID_CLIENT, CHILDID_SELF);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void SettingsWindow::recompute_layout_only() {
+    layout_ = compute_settings_layout(
+        cfg_,
+        macros_,
+        expanded_,
+        active_tab_,
+        macro_filter_,
+        macro_scroll_,
+        excluded_scroll_,
+        special_scroll_,
+        selected_macro_idx_,
+        selected_excluded_idx_,
+        selected_special_idx_,
+        macro_error_,
+        dpi_,
+        macro_hotkey_recording_,
+        macro_hotkey_preview_,
+        macro_hotkey_feedback_,
+        macro_hotkey_is_error_,
+        macro_hotkey_is_warn_
+    );
+    if (hovered_idx_ >= static_cast<int>(layout_.items.size())) {
+        hovered_idx_ = -1;
+    }
+    if (focused_idx_ >= static_cast<int>(layout_.items.size()) ||
+        (focused_idx_ >= 0 && (!layout_.items[static_cast<size_t>(focused_idx_)].interactive ||
+                               !layout_.items[static_cast<size_t>(focused_idx_)].enabled))) {
+        focused_idx_ = -1;
+    }
+    if (hwnd_) {
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 void SettingsWindow::rebuild_layout_and_resize() {
@@ -1292,8 +1708,21 @@ void SettingsWindow::rebuild_layout_and_resize() {
         selected_excluded_idx_,
         selected_special_idx_,
         macro_error_,
-        dpi_
+        dpi_,
+        macro_hotkey_recording_,
+        macro_hotkey_preview_,
+        macro_hotkey_feedback_,
+        macro_hotkey_is_error_,
+        macro_hotkey_is_warn_
     );
+    if (hovered_idx_ >= static_cast<int>(layout_.items.size())) {
+        hovered_idx_ = -1;
+    }
+    if (focused_idx_ >= static_cast<int>(layout_.items.size()) ||
+        (focused_idx_ >= 0 && (!layout_.items[static_cast<size_t>(focused_idx_)].interactive ||
+                               !layout_.items[static_cast<size_t>(focused_idx_)].enabled))) {
+        focused_idx_ = -1;
+    }
     sync_edit_placements_and_cues();
     if (!hwnd_) return;
 
@@ -1304,15 +1733,18 @@ void SettingsWindow::rebuild_layout_and_resize() {
     GetWindowRect(hwnd_, &cur);
     RECT wa = get_monitor_work_area_for_window(hwnd_);
     RECT clamped = clamp_rect_to_work_area(cur.left, cur.top, win_w, win_h, wa);
-    SetWindowPos(
-        hwnd_,
-        nullptr,
-        clamped.left,
-        clamped.top,
-        clamped.right - clamped.left,
-        clamped.bottom - clamped.top,
-        SWP_NOZORDER | SWP_NOACTIVATE
-    );
+    if (clamped.left != cur.left || clamped.top != cur.top ||
+        clamped.right != cur.right || clamped.bottom != cur.bottom) {
+        SetWindowPos(
+            hwnd_,
+            nullptr,
+            clamped.left,
+            clamped.top,
+            clamped.right - clamped.left,
+            clamped.bottom - clamped.top,
+            SWP_NOZORDER | SWP_NOACTIVATE
+        );
+    }
 }
 
 void SettingsWindow::apply_chrome() {
@@ -1330,9 +1762,6 @@ void SettingsWindow::persist_and_notify_config(bool toggled_enabled, bool autost
     WinConfigManager::normalize(cfg_);
     lotus_theme_resolve_from_config(&cfg_.theme, false, &app_tokens_);
     lotus_theme_resolve_from_config(&cfg_.theme, true, &tray_tokens_);
-    if (!config_dir_.empty()) {
-        WinConfigManager::save_to_dir(config_dir_, cfg_);
-    }
     if (hwnd_) {
         LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
         SetWindowTextW(hwnd_, ui_str(lang, LOTUS_STR_SETTINGS_TITLE).c_str());
@@ -1345,8 +1774,13 @@ void SettingsWindow::persist_and_notify_config(bool toggled_enabled, bool autost
             cfg_, macros_, expanded_, active_tab_, macro_filter_,
             macro_scroll_, excluded_scroll_, special_scroll_,
             selected_macro_idx_, selected_excluded_idx_, selected_special_idx_,
-            macro_error_, dpi_
+            macro_error_, dpi_,
+            macro_hotkey_recording_, macro_hotkey_preview_, macro_hotkey_feedback_,
+            macro_hotkey_is_error_, macro_hotkey_is_warn_
         );
+    }
+    if (!config_dir_.empty() && (!hwnd_ || !callbacks_.on_config_changed)) {
+        WinConfigManager::save_to_dir(config_dir_, cfg_);
     }
     if (callbacks_.on_config_changed) {
         callbacks_.on_config_changed(cfg_, toggled_enabled, autostart_changed);
@@ -1354,11 +1788,11 @@ void SettingsWindow::persist_and_notify_config(bool toggled_enabled, bool autost
 }
 
 void SettingsWindow::persist_and_notify_macros() {
+    rebuild_layout_and_resize();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     if (!config_dir_.empty()) {
         WinConfigManager::save_macros_to_dir(config_dir_, macros_);
     }
-    rebuild_layout_and_resize();
-    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     if (callbacks_.on_macros_changed) {
         callbacks_.on_macros_changed(macros_);
     }
@@ -1413,6 +1847,13 @@ bool SettingsWindow::add_or_update_macro(const std::string& raw_key_utf8, const 
         std::snprintf(macros_.entries[idx].key, LOTUS_MACRO_KEY_MAX, "%s", clean_key.c_str());
         std::snprintf(macros_.entries[idx].val, LOTUS_MACRO_VAL_MAX, "%s", clean_val.c_str());
         selected_macro_idx_ = static_cast<int>(idx);
+    } else {
+        macro_error_ = (lang == LOTUS_LANG_EN)
+            ? L"Macro limit reached (max 256 entries)."
+            : L"\x0110\x00e3 \x0111\x1ea1t gi\x1edbi h\x1ea1n 256 t\x1eeb g\x00f5 t\x1eaft.";
+        rebuild_layout_and_resize();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        return false;
     }
 
     suppress_edit_events_ = true;
@@ -1438,6 +1879,342 @@ bool SettingsWindow::delete_selected_macro() {
     macro_error_.clear();
     persist_and_notify_macros();
     return true;
+}
+
+bool SettingsWindow::import_macros_from_file(const std::string& path_utf8) {
+    if (path_utf8.empty()) return false;
+    FILE* fp = lotus_fopen_utf8(path_utf8.c_str(), "rb");
+    if (!fp) return false;
+
+    constexpr size_t kMaxMacroFileBytes = 1024u * 1024u;
+    std::string content;
+    char buf[4096];
+    bool too_large = false;
+    while (true) {
+        size_t n = std::fread(buf, 1, sizeof(buf), fp);
+        if (n > 0) {
+            if (content.size() + n > kMaxMacroFileBytes) {
+                too_large = true;
+                break;
+            }
+            content.append(buf, n);
+        }
+        if (n < sizeof(buf)) break;
+    }
+    std::fclose(fp);
+
+    LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
+    if (too_large) {
+        macro_error_ = (lang == LOTUS_LANG_EN)
+            ? L"Macro file exceeds 1 MB limit."
+            : L"Tệp gõ tắt vượt quá giới hạn 1 MB.";
+        rebuild_layout_and_resize();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        return false;
+    }
+
+    if (content.size() >= 3 &&
+        static_cast<unsigned char>(content[0]) == 0xEF &&
+        static_cast<unsigned char>(content[1]) == 0xBB &&
+        static_cast<unsigned char>(content[2]) == 0xBF) {
+        content.erase(0, 3);
+    }
+
+    size_t imported = 0;
+    size_t skipped = 0;
+    bool hit_limit = false;
+
+    auto try_insert_macro = [&](const std::string& raw_k, const std::string& raw_v) {
+        std::string key = trim_copy_sw(raw_k);
+        std::string val = trim_copy_sw(raw_v);
+        if (validate_macro_entry(key, val, lang).status != MacroValidationStatus::Valid) {
+            ++skipped;
+            return;
+        }
+        int existing_idx = -1;
+        for (size_t i = 0; i < macros_.count; ++i) {
+            if (key == macros_.entries[i].key) {
+                existing_idx = static_cast<int>(i);
+                break;
+            }
+        }
+        if (existing_idx >= 0) {
+            std::snprintf(macros_.entries[existing_idx].val, LOTUS_MACRO_VAL_MAX, "%s", val.c_str());
+            ++imported;
+        } else if (macros_.count < LOTUS_MAX_MACROS) {
+            size_t idx = macros_.count++;
+            std::snprintf(macros_.entries[idx].key, LOTUS_MACRO_KEY_MAX, "%s", key.c_str());
+            std::snprintf(macros_.entries[idx].val, LOTUS_MACRO_VAL_MAX, "%s", val.c_str());
+            ++imported;
+        } else {
+            hit_limit = true;
+            ++skipped;
+        }
+    };
+
+    auto append_utf8_cp = [](std::string& dst, uint32_t cp) {
+        if (cp <= 0x7Fu) {
+            dst.push_back(static_cast<char>(cp));
+        } else if (cp <= 0x7FFu) {
+            dst.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+            dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else if (cp <= 0xFFFFu) {
+            dst.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+            dst.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else if (cp <= 0x10FFFFu) {
+            dst.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            dst.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            dst.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            dst.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        }
+    };
+
+    auto parse_hex4 = [](const std::string& s, size_t at, uint32_t& out_val) -> bool {
+        if (at + 4 > s.size()) return false;
+        uint32_t v = 0;
+        for (size_t k = 0; k < 4; ++k) {
+            char c = s[at + k];
+            int d = -1;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = 10 + (c - 'a');
+            else if (c >= 'A' && c <= 'F') d = 10 + (c - 'A');
+            else return false;
+            v = (v << 4) | static_cast<uint32_t>(d);
+        }
+        out_val = v;
+        return true;
+    };
+
+    auto parse_json_str = [&](const std::string& s, size_t& pos, std::string& out) -> bool {
+        if (pos >= s.size() || s[pos] != '"') return false;
+        ++pos;
+        out.clear();
+        while (pos < s.size()) {
+            char c = s[pos++];
+            if (c == '"') return true;
+            if (c == '\\' && pos < s.size()) {
+                char esc = s[pos++];
+                if (esc == '"' || esc == '\\' || esc == '/') {
+                    out.push_back(esc);
+                } else if (esc == 'b') {
+                    out.push_back('\b');
+                } else if (esc == 'f') {
+                    out.push_back('\f');
+                } else if (esc == 'n' || esc == 'r' || esc == 't') {
+                    out.push_back(' ');
+                } else if (esc == 'u') {
+                    uint32_t u16 = 0;
+                    if (parse_hex4(s, pos, u16)) {
+                        pos += 4;
+                        uint32_t cp = u16;
+                        if (u16 >= 0xD800u && u16 <= 0xDBFFu) {
+                            uint32_t lo = 0;
+                            if (pos + 6 <= s.size() && s[pos] == '\\' && s[pos + 1] == 'u' &&
+                                parse_hex4(s, pos + 2, lo) && lo >= 0xDC00u && lo <= 0xDFFFu) {
+                                pos += 6;
+                                cp = 0x10000u + (((u16 - 0xD800u) << 10) | (lo - 0xDC00u));
+                            } else {
+                                cp = 0xFFFDu;
+                            }
+                        } else if (u16 >= 0xDC00u && u16 <= 0xDFFFu) {
+                            cp = 0xFFFDu;
+                        }
+                        append_utf8_cp(out, cp);
+                    } else {
+                        out.push_back('u');
+                    }
+                } else {
+                    out.push_back(esc);
+                }
+            } else {
+                out.push_back(c);
+            }
+        }
+        return false;
+    };
+
+    auto find_matching_json_brace = [](const std::string& s, size_t open_pos) -> size_t {
+        if (open_pos >= s.size() || s[open_pos] != '{') return std::string::npos;
+        int depth = 0;
+        bool in_str = false;
+        for (size_t i = open_pos; i < s.size(); ++i) {
+            char c = s[i];
+            if (in_str) {
+                if (c == '\\') {
+                    ++i; // Skip escaped char
+                } else if (c == '"') {
+                    in_str = false;
+                }
+            } else {
+                if (c == '"') {
+                    in_str = true;
+                } else if (c == '{') {
+                    ++depth;
+                } else if (c == '}') {
+                    --depth;
+                    if (depth == 0) return i;
+                }
+            }
+        }
+        return std::string::npos;
+    };
+
+    std::string trimmed_all = trim_copy_sw(content);
+    if (!trimmed_all.empty() && (trimmed_all[0] == '{' || trimmed_all[0] == '[')) {
+        size_t pos = 0;
+        if (trimmed_all[0] == '{') {
+            while (pos < trimmed_all.size()) {
+                while (pos < trimmed_all.size() && trimmed_all[pos] != '"') ++pos;
+                if (pos >= trimmed_all.size()) break;
+                std::string k, v;
+                if (!parse_json_str(trimmed_all, pos, k)) break;
+                while (pos < trimmed_all.size() && std::isspace(static_cast<unsigned char>(trimmed_all[pos]))) ++pos;
+                if (pos < trimmed_all.size() && trimmed_all[pos] == ':') {
+                    ++pos;
+                    while (pos < trimmed_all.size() && std::isspace(static_cast<unsigned char>(trimmed_all[pos]))) ++pos;
+                    if (parse_json_str(trimmed_all, pos, v)) {
+                        try_insert_macro(k, v);
+                    }
+                }
+            }
+        } else {
+            // JSON array of {"key": "...", "value": "..."}
+            while (pos < trimmed_all.size()) {
+                size_t obj = trimmed_all.find('{', pos);
+                if (obj == std::string::npos) break;
+                size_t obj_end = find_matching_json_brace(trimmed_all, obj);
+                if (obj_end == std::string::npos) break;
+                std::string slice = trimmed_all.substr(obj, obj_end - obj + 1);
+                std::string found_k, found_v;
+                size_t sp = 0;
+                while (sp < slice.size()) {
+                    while (sp < slice.size() && slice[sp] != '"') ++sp;
+                    if (sp >= slice.size()) break;
+                    std::string fk, fv;
+                    if (!parse_json_str(slice, sp, fk)) break;
+                    while (sp < slice.size() && (std::isspace(static_cast<unsigned char>(slice[sp])) || slice[sp] == ':')) ++sp;
+                    if (parse_json_str(slice, sp, fv)) {
+                        if (fk == "key") found_k = fv;
+                        else if (fk == "value" || fk == "val") found_v = fv;
+                    }
+                }
+                if (!found_k.empty()) {
+                    try_insert_macro(found_k, found_v);
+                }
+                pos = obj_end + 1;
+            }
+        }
+    } else {
+        std::istringstream iss(content);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::string trimmed = trim_copy_sw(line);
+            if (trimmed.empty() || trimmed[0] == '#' || trimmed[0] == ';') continue;
+            if (contains_ci_sw(trimmed, "DO NOT DELETE THIS LINE")) continue;
+
+            size_t sep = trimmed.find('=');
+            if (sep == std::string::npos) {
+                sep = trimmed.find(':');
+            }
+            if (sep == std::string::npos) {
+                sep = trimmed.find('\t');
+            }
+            if (sep == std::string::npos) {
+                ++skipped;
+                continue;
+            }
+            try_insert_macro(trimmed.substr(0, sep), trimmed.substr(sep + 1));
+        }
+    }
+
+    if (imported == 0) {
+        if (hit_limit) {
+            macro_error_ = (lang == LOTUS_LANG_EN)
+                ? L"Macro limit reached (max 256 entries)."
+                : L"Đã đạt giới hạn 256 từ gõ tắt.";
+            rebuild_layout_and_resize();
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+        return false;
+    }
+
+    if (hit_limit) {
+        macro_error_ = (lang == LOTUS_LANG_EN)
+            ? L"Imported up to max limit (256 macros); extra entries skipped."
+            : L"Đã nhập tối đa 256 từ gõ tắt; các dòng dư bị bỏ qua.";
+    } else if (skipped > 0) {
+        macro_error_ = (lang == LOTUS_LANG_EN)
+            ? L"Imported macros (some invalid lines were skipped)."
+            : L"Đã nhập gõ tắt (bỏ qua một số dòng không hợp lệ).";
+    } else {
+        macro_error_.clear();
+    }
+    persist_and_notify_macros();
+    return true;
+}
+
+bool SettingsWindow::export_macros_to_file(const std::string& path_utf8) const {
+    if (path_utf8.empty()) return false;
+    std::string tmp_utf8 = path_utf8 + ".tmp";
+    FILE* fp = lotus_fopen_utf8(tmp_utf8.c_str(), "wb");
+    if (!fp) return false;
+
+    std::ostringstream oss;
+    oss << "# LotusKey Macros (key=value)\n";
+    for (size_t i = 0; i < macros_.count && i < LOTUS_MAX_MACROS; ++i) {
+        if (macros_.entries[i].key[0] != '\0') {
+            oss << macros_.entries[i].key << "=" << macros_.entries[i].val << "\n";
+        }
+    }
+    std::string out = oss.str();
+    bool ok = (std::fwrite(out.data(), 1, out.size(), fp) == out.size());
+    if (ok && std::fflush(fp) != 0) ok = false;
+    if (std::fclose(fp) != 0) ok = false;
+
+    std::wstring tmp_w = utf8_to_wstring(tmp_utf8);
+    std::wstring dst_w = utf8_to_wstring(path_utf8);
+    if (!ok || tmp_w.empty() || dst_w.empty()) {
+        if (!tmp_w.empty()) DeleteFileW(tmp_w.c_str());
+        return false;
+    }
+    if (!MoveFileExW(tmp_w.c_str(), dst_w.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp_w.c_str());
+        return false;
+    }
+    return true;
+}
+
+void SettingsWindow::open_macro_import_dialog() {
+    if (!hwnd_) return;
+    wchar_t file_buf[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"LotusKey Macros (*.conf;*.txt;*.json)\0*.conf;*.txt;*.json\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        import_macros_from_file(wstring_to_utf8(file_buf));
+    }
+}
+
+void SettingsWindow::open_macro_export_dialog() {
+    if (!hwnd_) return;
+    wchar_t file_buf[MAX_PATH] = L"lotuskey-macros.conf";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"LotusKey Macros (*.conf)\0*.conf\0Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"conf";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetSaveFileNameW(&ofn)) {
+        export_macros_to_file(wstring_to_utf8(file_buf));
+    }
 }
 
 bool SettingsWindow::add_excluded_app(const std::string& raw_exe_utf8) {
@@ -1726,6 +2503,8 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
             if (cfg_.ui_lang != "vi") {
                 cfg_.ui_lang = "vi";
                 macro_error_.clear();
+                cancel_macro_hotkey_recording(true);
+                sync_macro_hotkey_warning_from_config();
                 persist_and_notify_config(false, false);
             }
             return;
@@ -1734,6 +2513,8 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
             if (cfg_.ui_lang != "en") {
                 cfg_.ui_lang = "en";
                 macro_error_.clear();
+                cancel_macro_hotkey_recording(true);
+                sync_macro_hotkey_warning_from_config();
                 persist_and_notify_config(false, false);
             }
             return;
@@ -1811,18 +2592,83 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
 
         case SettingsItemId::OptMacroEnable:
             cfg_.macro_enabled = !cfg_.macro_enabled;
+            if (!cfg_.macro_enabled) {
+                cancel_macro_hotkey_recording(true);
+            }
             persist_and_notify_config(false, false);
             return;
+        case SettingsItemId::MacroModeAuto:
+            if (!cfg_.macro_enabled) return;
+            cancel_macro_hotkey_recording(false);
+            cfg_.macro_trigger_mode = LOTUS_MACRO_TRIGGER_AUTO;
+            macro_hotkey_feedback_.clear();
+            macro_hotkey_is_error_ = false;
+            macro_hotkey_is_warn_ = false;
+            persist_and_notify_config(false, false);
+            return;
+        case SettingsItemId::MacroModeHotkey:
+            if (!cfg_.macro_enabled) return;
+            cfg_.macro_trigger_mode = LOTUS_MACRO_TRIGGER_HOTKEY;
+            macro_hotkey_preview_.clear();
+            if (!macro_hotkey_is_error_) {
+                sync_macro_hotkey_warning_from_config();
+            }
+            persist_and_notify_config(false, false);
+            return;
+        case SettingsItemId::MacroHotkeyRecorder:
+            if (!cfg_.macro_enabled || cfg_.macro_trigger_mode != LOTUS_MACRO_TRIGGER_HOTKEY) return;
+            if (!macro_hotkey_recording_) {
+                if (hwnd_ && IsWindowVisible(hwnd_)) {
+                    SetFocus(hwnd_);
+                }
+                macro_hotkey_preview_.clear();
+                macro_hotkey_feedback_.clear();
+                macro_hotkey_is_error_ = false;
+                macro_hotkey_is_warn_ = false;
+                set_macro_hotkey_recording(true);
+                rebuild_layout_and_resize();
+                if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+            } else {
+                cancel_macro_hotkey_recording(true);
+            }
+            return;
+        case SettingsItemId::BtnMacroHotkeyReset:
+            if (!cfg_.macro_enabled) return;
+            apply_macro_hotkey_preset("Tab");
+            return;
+        case SettingsItemId::MacroPresetTab:
+            if (!cfg_.macro_enabled) return;
+            apply_macro_hotkey_preset("Tab");
+            return;
+        case SettingsItemId::MacroPresetCtrlSpace:
+            if (!cfg_.macro_enabled) return;
+            apply_macro_hotkey_preset("Ctrl+Space");
+            return;
+        case SettingsItemId::MacroPresetShiftSpace:
+            if (!cfg_.macro_enabled) return;
+            apply_macro_hotkey_preset("Shift+Space");
+            return;
+        case SettingsItemId::MacroPresetAltSpace:
+            if (!cfg_.macro_enabled) return;
+            apply_macro_hotkey_preset("Alt+Space");
+            return;
+        case SettingsItemId::MacroPresetF2:
+            if (!cfg_.macro_enabled) return;
+            apply_macro_hotkey_preset("F2");
+            return;
         case SettingsItemId::OptMacroCap:
+            if (!cfg_.macro_enabled) return;
             cfg_.auto_capitalize_macro = !cfg_.auto_capitalize_macro;
             persist_and_notify_config(false, false);
             return;
         case SettingsItemId::OptMacroOff:
+            if (!cfg_.macro_enabled) return;
             cfg_.macro_in_off_mode = !cfg_.macro_in_off_mode;
             persist_and_notify_config(false, false);
             return;
 
         case SettingsItemId::BtnMacroAdd:
+            if (!cfg_.macro_enabled) return;
             add_or_update_macro(
                 get_edit_utf8(edit_ctrls_[static_cast<int>(SettingsEditId::MacroKey)]),
                 get_edit_utf8(edit_ctrls_[static_cast<int>(SettingsEditId::MacroVal)])
@@ -1830,10 +2676,22 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
             return;
 
         case SettingsItemId::BtnMacroDel:
+            if (!cfg_.macro_enabled) return;
             delete_selected_macro();
             return;
 
+        case SettingsItemId::BtnMacroImport:
+            if (!cfg_.macro_enabled) return;
+            open_macro_import_dialog();
+            return;
+
+        case SettingsItemId::BtnMacroExport:
+            if (!cfg_.macro_enabled) return;
+            open_macro_export_dialog();
+            return;
+
         case SettingsItemId::MacroRow:
+            if (!cfg_.macro_enabled) return;
             selected_macro_idx_ = item.extra_index;
             if (selected_macro_idx_ >= 0 && static_cast<size_t>(selected_macro_idx_) < macros_.count) {
                 suppress_edit_events_ = true;
@@ -1951,10 +2809,12 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
             persist_and_notify_config(false, false);
             return;
         case SettingsItemId::OptImeBrowser:
+            if (!cfg_.use_ime) return;
             cfg_.ime_browser = !cfg_.ime_browser;
             persist_and_notify_config(false, false);
             return;
         case SettingsItemId::OptImeUwp:
+            if (!cfg_.use_ime) return;
             cfg_.ime_uwp = !cfg_.ime_uwp;
             persist_and_notify_config(false, false);
             return;
@@ -1966,6 +2826,16 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
             return;
 
         case SettingsItemId::BtnResetDefaults: {
+            if (hwnd_) {
+                const bool is_en = (lotus_lang_from_str(cfg_.ui_lang.c_str()) == LOTUS_LANG_EN);
+                const wchar_t* title = is_en ? L"Reset settings" : L"Kh\u00f4i ph\u1ee5c m\u1eb7c \u0111\u1ecbnh";
+                const wchar_t* body = is_en
+                    ? L"Reset all Lotus Key settings to factory defaults?"
+                    : L"\u0110\u1eb7t l\u1ea1i to\u00e0n b\u1ed9 c\u00e0i \u0111\u1eb7t Lotus Key v\u1ec1 m\u1eb7c \u0111\u1ecbnh?";
+                if (MessageBoxW(hwnd_, body, title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+                    return;
+                }
+            }
             bool prev_compact = !expanded_;
             WinConfig def = WinConfigManager::default_config();
             def.compact_mode = prev_compact;
@@ -1973,11 +2843,15 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
             bool enabled_diff = (def.enabled != cfg_.enabled);
             cfg_ = def;
             macro_error_.clear();
+            cancel_macro_hotkey_recording(false);
+            macro_hotkey_feedback_.clear();
+            macro_hotkey_is_error_ = false;
+            macro_hotkey_is_warn_ = false;
             selected_excluded_idx_ = -1;
             selected_special_idx_ = -1;
             sync_hex_edit_from_config();
             persist_and_notify_config(enabled_diff, autostart_diff);
-            if (callbacks_.on_reset_defaults) {
+            if (!callbacks_.on_config_changed && callbacks_.on_reset_defaults) {
                 callbacks_.on_reset_defaults(cfg_);
             }
             return;
@@ -1986,6 +2860,142 @@ void SettingsWindow::activate_item(const SettingsItemRect& item) {
         default:
             return;
     }
+}
+
+void SettingsWindow::set_macro_hotkey_recording(bool recording) {
+    if (macro_hotkey_recording_ == recording) return;
+    macro_hotkey_recording_ = recording;
+    if (callbacks_.on_macro_recording_changed) {
+        callbacks_.on_macro_recording_changed(recording);
+    }
+}
+
+void SettingsWindow::cancel_macro_hotkey_recording(bool sync_warning) {
+    const bool was_rec = macro_hotkey_recording_;
+    const bool had_preview = !macro_hotkey_preview_.empty();
+    const bool had_err = macro_hotkey_is_error_;
+    macro_hotkey_preview_.clear();
+    set_macro_hotkey_recording(false);
+    if (sync_warning) {
+        sync_macro_hotkey_warning_from_config();
+    }
+    if (was_rec || had_preview || had_err) {
+        rebuild_layout_and_resize();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void SettingsWindow::sync_macro_hotkey_warning_from_config() {
+    macro_hotkey_is_error_ = false;
+    macro_hotkey_is_warn_ = false;
+    macro_hotkey_feedback_.clear();
+    if (cfg_.macro_trigger_mode != LOTUS_MACRO_TRIGGER_HOTKEY) {
+        return;
+    }
+    const LotusMacroHotkey hk = effective_macro_hotkey_sw(cfg_);
+    if (lotus_macro_hotkey_validate(hk.mods, hk.vk_code, false) == LOTUS_HOTKEY_WARN) {
+        LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
+        macro_hotkey_feedback_ = ui_str(lang, LOTUS_STR_WARN_HOTKEY_OVERLAP);
+        macro_hotkey_is_warn_ = true;
+    }
+}
+
+void SettingsWindow::apply_macro_hotkey_preset(const char* preset_canonical) {
+    set_macro_hotkey_recording(false);
+    macro_hotkey_preview_.clear();
+    cfg_.macro_trigger_mode = LOTUS_MACRO_TRIGGER_HOTKEY;
+    LotusMacroHotkey parsed{};
+    if (lotus_macro_hotkey_parse(preset_canonical, &parsed)) {
+        cfg_.macro_trigger_hotkey = parsed;
+        cfg_.macro_trigger_key = parsed.canonical;
+    }
+    sync_macro_hotkey_warning_from_config();
+    persist_and_notify_config(false, false);
+}
+
+bool SettingsWindow::handle_macro_hotkey_keydown(WPARAM wParam, LPARAM lParam) {
+    if (!macro_hotkey_recording_) return false;
+
+    uint32_t vk = static_cast<uint32_t>(wParam);
+    if (vk == VK_PROCESSKEY) {
+        UINT sc = static_cast<UINT>((lParam >> 16) & 0xFFu);
+        UINT mapped = MapVirtualKeyW(sc, MAPVK_VSC_TO_VK);
+        if (mapped != 0) vk = mapped;
+    }
+
+    bool win_held = false;
+    uint32_t mods = query_held_macro_mods_sw(wParam, true, lParam, &win_held);
+
+    if (is_modifier_vk_sw(vk)) {
+        std::wstring preview = format_modifier_preview_sw(mods, win_held);
+        if (preview != macro_hotkey_preview_) {
+            macro_hotkey_preview_ = std::move(preview);
+            recompute_layout_only();
+        }
+        return true;
+    }
+
+    if (vk == VK_ESCAPE && mods == 0u && !win_held) {
+        cancel_macro_hotkey_recording(true);
+        return true;
+    }
+
+    LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
+    LotusHotkeyValidationStatus st = lotus_macro_hotkey_validate(mods, vk, win_held);
+    if (st != LOTUS_HOTKEY_OK && st != LOTUS_HOTKEY_WARN) {
+        macro_hotkey_preview_.clear();
+        macro_hotkey_feedback_ = ui_str(lang, hotkey_error_string_id_sw(st));
+        macro_hotkey_is_error_ = true;
+        macro_hotkey_is_warn_ = false;
+        rebuild_layout_and_resize();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        return true;
+    }
+
+    char canonical[32]{};
+    lotus_macro_hotkey_format(mods, vk, canonical, sizeof(canonical));
+    LotusMacroHotkey parsed{};
+    if (!lotus_macro_hotkey_parse(canonical, &parsed)) {
+        macro_hotkey_preview_.clear();
+        macro_hotkey_feedback_ = ui_str(lang, LOTUS_STR_ERR_HOTKEY_INVALID);
+        macro_hotkey_is_error_ = true;
+        macro_hotkey_is_warn_ = false;
+        rebuild_layout_and_resize();
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        return true;
+    }
+
+    cfg_.macro_trigger_mode = LOTUS_MACRO_TRIGGER_HOTKEY;
+    cfg_.macro_trigger_hotkey = parsed;
+    cfg_.macro_trigger_key = parsed.canonical;
+    macro_hotkey_preview_.clear();
+    if (st == LOTUS_HOTKEY_WARN) {
+        macro_hotkey_feedback_ = ui_str(lang, LOTUS_STR_WARN_HOTKEY_OVERLAP);
+        macro_hotkey_is_error_ = false;
+        macro_hotkey_is_warn_ = true;
+    } else {
+        macro_hotkey_feedback_.clear();
+        macro_hotkey_is_error_ = false;
+        macro_hotkey_is_warn_ = false;
+    }
+    set_macro_hotkey_recording(false);
+    persist_and_notify_config(false, false);
+    return true;
+}
+
+bool SettingsWindow::handle_macro_hotkey_keyup(WPARAM wParam, LPARAM lParam) {
+    if (!macro_hotkey_recording_) return false;
+    const uint32_t vk = static_cast<uint32_t>(wParam);
+    if (is_modifier_vk_sw(vk)) {
+        bool win_held = false;
+        uint32_t mods = query_held_macro_mods_sw(wParam, false, lParam, &win_held);
+        std::wstring preview = format_modifier_preview_sw(mods, win_held);
+        if (preview != macro_hotkey_preview_) {
+            macro_hotkey_preview_ = std::move(preview);
+            recompute_layout_only();
+        }
+    }
+    return true;
 }
 
 void SettingsWindow::handle_edit_change(int ctrl_id) {
@@ -2009,8 +3019,10 @@ void SettingsWindow::handle_edit_change(int ctrl_id) {
         }
     } else if (idx == static_cast<int>(SettingsEditId::AccentHexInput)) {
         std::string hex = get_edit_utf8(ed);
+        while (!hex.empty() && (hex.front() == ' ' || hex.front() == '#')) hex.erase(hex.begin());
+        while (!hex.empty() && hex.back() == ' ') hex.pop_back();
         uint32_t rgb = 0;
-        if (lotus_theme_parse_hex(hex.c_str(), &rgb)) {
+        if (hex.size() == 6 && lotus_theme_parse_hex(hex.c_str(), &rgb)) {
             cfg_.theme.accent_custom_rgb = rgb;
             cfg_.theme.accent_source = LOTUS_ACCENT_CUSTOM;
             persist_and_notify_config(false, false);
@@ -2018,7 +3030,102 @@ void SettingsWindow::handle_edit_change(int ctrl_id) {
     }
 }
 
-void SettingsWindow::paint(HDC target_dc) {
+void SettingsWindow::move_focus(int delta) {
+    if (layout_.items.empty()) return;
+    const int n = static_cast<int>(layout_.items.size());
+    const int prev_focused = focused_idx_;
+    int idx = (focused_idx_ >= 0 && focused_idx_ < n) ? focused_idx_ : -1;
+    for (int step = 0; step < n; ++step) {
+        if (idx < 0) {
+            idx = (delta >= 0) ? 0 : (n - 1);
+        } else {
+            idx = (idx + delta + n) % n;
+        }
+        const auto& it = layout_.items[static_cast<size_t>(idx)];
+        if (it.interactive && it.enabled) {
+            focused_idx_ = idx;
+            if (hwnd_) {
+                LONG child_id = 0;
+                for (int k = 0; k <= idx; ++k) {
+                    if (layout_.items[static_cast<size_t>(k)].interactive) ++child_id;
+                }
+                if (child_id > 0) {
+                    NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, child_id);
+                }
+            }
+            const RECT* old_r = (prev_focused >= 0 && prev_focused < n) ? &layout_.items[static_cast<size_t>(prev_focused)].rect : nullptr;
+            const RECT* new_r = &layout_.items[static_cast<size_t>(focused_idx_)].rect;
+            invalidate_item_transition(hwnd_, old_r, new_r);
+            return;
+        }
+    }
+}
+
+void SettingsWindow::cycle_focus_tab(int delta) {
+    const int step_dir = (delta >= 0) ? 1 : -1;
+    std::vector<HWND> visible_edits;
+    for (const auto& ep : layout_.edits) {
+        if (!ep.visible) continue;
+        int ei = static_cast<int>(ep.id);
+        if (ei >= 0 && ei < 6 && edit_ctrls_[ei] && IsWindowVisible(edit_ctrls_[ei])) {
+            visible_edits.push_back(edit_ctrls_[ei]);
+        }
+    }
+
+    HWND cur_focus = GetFocus();
+    for (size_t i = 0; i < visible_edits.size(); ++i) {
+        if (visible_edits[i] == cur_focus) {
+            int next_ei = static_cast<int>(i) + step_dir;
+            if (next_ei >= 0 && next_ei < static_cast<int>(visible_edits.size())) {
+                SetFocus(visible_edits[static_cast<size_t>(next_ei)]);
+                if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+                return;
+            }
+            focused_idx_ = -1;
+            if (hwnd_) SetFocus(hwnd_);
+            move_focus(step_dir);
+            return;
+        }
+    }
+
+    std::vector<int> nav_items;
+    for (size_t i = 0; i < layout_.items.size(); ++i) {
+        if (layout_.items[i].interactive && layout_.items[i].enabled) {
+            nav_items.push_back(static_cast<int>(i));
+        }
+    }
+    if (nav_items.empty()) {
+        if (!visible_edits.empty()) {
+            SetFocus(step_dir > 0 ? visible_edits.front() : visible_edits.back());
+        }
+        return;
+    }
+
+    int pos = -1;
+    for (size_t i = 0; i < nav_items.size(); ++i) {
+        if (nav_items[i] == focused_idx_) {
+            pos = static_cast<int>(i);
+            break;
+        }
+    }
+    if (!visible_edits.empty()) {
+        bool enter_edits = (step_dir > 0 && pos >= 0 && pos + 1 == static_cast<int>(nav_items.size())) ||
+                           (step_dir < 0 && pos <= 0);
+        if (enter_edits) {
+            const int prev = focused_idx_;
+            focused_idx_ = -1;
+            const RECT* old_r = (prev >= 0 && static_cast<size_t>(prev) < layout_.items.size())
+                ? &layout_.items[static_cast<size_t>(prev)].rect : nullptr;
+            invalidate_item_transition(hwnd_, old_r, nullptr);
+            SetFocus(step_dir > 0 ? visible_edits.front() : visible_edits.back());
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+    }
+    move_focus(step_dir);
+}
+
+void SettingsWindow::paint(HDC target_dc, const RECT* dirty_rect) {
     if (!hwnd_ || !target_dc) return;
 
     RECT rc{};
@@ -2027,14 +3134,10 @@ void SettingsWindow::paint(HDC target_dc) {
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    HDC mem_dc = CreateCompatibleDC(target_dc);
+    HDC mem_dc = backbuffer_.begin_paint(target_dc, w, h);
     if (!mem_dc) return;
-    HBITMAP bmp = CreateCompatibleBitmap(target_dc, w, h);
-    if (!bmp) {
-        DeleteDC(mem_dc);
-        return;
-    }
-    HGDIOBJ old = SelectObject(mem_dc, bmp);
+    font_cache_.ensure(dpi_);
+    const bool need_full = backbuffer_.consume_needs_full_clear();
 
     {
         Gdiplus::Graphics g(mem_dc);
@@ -2048,15 +3151,11 @@ void SettingsWindow::paint(HDC target_dc) {
         Gdiplus::SolidBrush bg(to_gdip(app_tokens_.bg_surface));
         g.FillRectangle(&bg, 0, 0, w, h);
 
-        Gdiplus::FontFamily ff(L"Segoe UI");
-        const float px_title = static_cast<float>(ui_scale_dip(14, dpi_));
-        const float px_reg = static_cast<float>(ui_scale_dip(12, dpi_));
-        const float px_sm = static_cast<float>(ui_scale_dip(11, dpi_));
-        Gdiplus::Font font_title(&ff, px_title, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_reg(&ff, px_reg, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_bold(&ff, px_reg, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_sm(&ff, px_sm, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_sm_b(&ff, px_sm, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font& font_title = font_cache_.title();
+        const Gdiplus::Font& font_reg = font_cache_.reg();
+        const Gdiplus::Font& font_bold = font_cache_.bold();
+        const Gdiplus::Font& font_sm = font_cache_.sm();
+        const Gdiplus::Font& font_sm_b = font_cache_.sm_b();
 
         Gdiplus::StringFormat fmt_left;
         fmt_left.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -2127,6 +3226,58 @@ void SettingsWindow::paint(HDC target_dc) {
         // 5. Tab-specific list containers & inline macro validation banner
         if (layout_.expanded) {
             if (layout_.active_tab == SettingsTab::Macros) {
+                if (!layout_.macro_hotkey_hint_text.empty() &&
+                    layout_.macro_hotkey_hint_rect.bottom > layout_.macro_hotkey_hint_rect.top) {
+                    const RECT& hrc = layout_.macro_hotkey_hint_rect;
+                    Gdiplus::StringFormat fmt_wrap;
+                    fmt_wrap.SetAlignment(Gdiplus::StringAlignmentNear);
+                    fmt_wrap.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                    fmt_wrap.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+
+                    if (layout_.macro_hotkey_is_error || layout_.macro_hotkey_is_warn) {
+                        uint32_t fg = app_tokens_.danger;
+                        if (!layout_.macro_hotkey_is_error) {
+                            fg = app_tokens_.is_dark ? 0xFBBF24u : 0xB45309u;
+                            if (lotus_theme_contrast_ratio(fg, app_tokens_.bg_surface) < LOTUS_THEME_WCAG_AA_MIN) {
+                                fg = app_tokens_.accent_text;
+                            }
+                        }
+                        const uint32_t bg_tint = lotus_theme_alpha_blend(
+                            LOTUS_RGBA(LOTUS_COLOR_R(fg), LOTUS_COLOR_G(fg), LOTUS_COLOR_B(fg), 28),
+                            app_tokens_.bg_surface
+                        );
+                        draw_rounded_card(g, hrc, rx_ctrl, bg_tint, 0, 0.0f);
+                        Gdiplus::SolidBrush hb(to_gdip(fg, cfg_.macro_enabled ? 255 : 150));
+                        g.DrawString(
+                            layout_.macro_hotkey_hint_text.c_str(),
+                            -1,
+                            &font_sm,
+                            Gdiplus::RectF(
+                                static_cast<float>(hrc.left + ui_scale_dip(8, dpi_)),
+                                static_cast<float>(hrc.top),
+                                std::max(20.0f, static_cast<float>(hrc.right - hrc.left - ui_scale_dip(16, dpi_))),
+                                static_cast<float>(hrc.bottom - hrc.top)
+                            ),
+                            &fmt_wrap,
+                            &hb
+                        );
+                    } else {
+                        Gdiplus::SolidBrush hb(to_gdip(theme_muted_text_rgb(app_tokens_), cfg_.macro_enabled ? 255 : 150));
+                        g.DrawString(
+                            layout_.macro_hotkey_hint_text.c_str(),
+                            -1,
+                            &font_sm,
+                            Gdiplus::RectF(
+                                static_cast<float>(hrc.left),
+                                static_cast<float>(hrc.top),
+                                std::max(20.0f, static_cast<float>(hrc.right - hrc.left)),
+                                static_cast<float>(hrc.bottom - hrc.top)
+                            ),
+                            &fmt_wrap,
+                            &hb
+                        );
+                    }
+                }
                 draw_rounded_card(g, layout_.macro_list_rect, rx_ctrl, app_tokens_.bg_elevated, app_tokens_.border_rgba, 1.0f);
                 if (!macro_error_.empty()) {
                     const uint32_t err_bg = lotus_theme_alpha_blend(
@@ -2202,18 +3353,28 @@ void SettingsWindow::paint(HDC target_dc) {
             HWND ed = edit_ctrls_[static_cast<int>(ep.id)];
             bool is_err = (!macro_error_.empty() &&
                            (ep.id == SettingsEditId::MacroKey || ep.id == SettingsEditId::MacroVal));
-            draw_input_frame(g, ep.frame_rect, rx_ctrl, app_tokens_, (ed && foc == ed), is_err);
+            if (!ep.enabled) {
+                draw_rounded_card(g, ep.frame_rect, rx_ctrl, app_tokens_.bg_surface, app_tokens_.border_rgba, 1.0f);
+            } else {
+                draw_input_frame(g, ep.frame_rect, rx_ctrl, app_tokens_, (ed && foc == ed), is_err);
+            }
         }
 
         // 7. All interactive layout items + 108px row labels
         for (size_t i = 0; i < layout_.items.size(); ++i) {
             const auto& item = layout_.items[i];
-            const bool hov = (static_cast<int>(i) == hovered_idx_);
+            const bool hov = item.enabled && (static_cast<int>(i) == hovered_idx_);
+            const bool foc_item = item.enabled && (static_cast<int>(i) == focused_idx_);
 
             if (item.has_label) {
                 const std::wstring& final_lbl =
-                    (item.kind == SettingsItemKind::Dropdown) ? item.label : item.value_text;
-                Gdiplus::SolidBrush lb(to_gdip(app_tokens_.text_secondary));
+                    (item.kind == SettingsItemKind::Dropdown || item.kind == SettingsItemKind::HotkeyRecorder)
+                        ? item.label
+                        : item.value_text;
+                Gdiplus::SolidBrush lb(to_gdip(
+                    item.muted ? theme_muted_text_rgb(app_tokens_) : app_tokens_.text_secondary,
+                    item.muted ? 160 : 255
+                ));
                 g.DrawString(
                     final_lbl.c_str(),
                     -1,
@@ -2232,27 +3393,35 @@ void SettingsWindow::paint(HDC target_dc) {
             switch (item.kind) {
                 case SettingsItemKind::StatusToggle:
                     draw_status_toggle_button(
-                        g, item.rect, rx_ctrl, app_tokens_, item.label, font_bold, item.checked, hov, false
+                        g, item.rect, rx_ctrl, app_tokens_, item.label, font_bold, item.checked, hov, foc_item
                     );
                     break;
 
                 case SettingsItemKind::ToggleSwitch:
-                    draw_toggle_switch(g, item.rect, app_tokens_, item.checked, hov, false);
+                    draw_toggle_switch(g, item.rect, app_tokens_, item.checked, hov, foc_item);
                     break;
 
-                case SettingsItemKind::SegmentedPill:
+                case SettingsItemKind::SegmentedPill: {
+                    LotusThemeTokens pill_tok = app_tokens_;
+                    if (!item.enabled || item.muted) {
+                        const uint32_t muted_rgb = theme_muted_text_rgb(app_tokens_);
+                        pill_tok.text_primary = muted_rgb;
+                        pill_tok.text_secondary = muted_rgb;
+                        pill_tok.border_strong_rgba = app_tokens_.border_rgba;
+                    }
                     draw_pill_button(
                         g,
                         item.rect,
                         rx_thumb,
-                        app_tokens_,
+                        pill_tok,
                         item.label,
                         item.selected ? font_bold : font_reg,
                         item.selected,
                         hov,
-                        false
+                        foc_item
                     );
                     break;
+                }
 
                 case SettingsItemKind::TabButton:
                     draw_tab_underline_button(
@@ -2264,7 +3433,7 @@ void SettingsWindow::paint(HDC target_dc) {
                         item.selected ? font_bold : font_reg,
                         item.selected,
                         hov,
-                        false,
+                        foc_item,
                         static_cast<float>(ui_scale_dip(2, dpi_))
                     );
                     break;
@@ -2279,14 +3448,14 @@ void SettingsWindow::paint(HDC target_dc) {
                         font_reg,
                         open_dropdown_id_ == item.id,
                         hov,
-                        false
+                        foc_item
                     );
                     break;
 
                 case SettingsItemKind::ExpandToggle: {
                     draw_neutral_button(
                         g, item.rect, rx_ctrl, app_tokens_, item.label, font_reg,
-                        false, true, hov, false
+                        false, true, hov, foc_item
                     );
                     const float chev_sz = static_cast<float>(ui_scale_dip(8, dpi_));
                     const float cx = static_cast<float>(item.rect.right - ui_scale_dip(14, dpi_));
@@ -2298,17 +3467,133 @@ void SettingsWindow::paint(HDC target_dc) {
                 case SettingsItemKind::Checkbox:
                     draw_toggle_switch_row(
                         g, item.rect, app_tokens_, item.label, font_reg,
-                        item.checked, hov, false, false, rx_ctrl, sw_w, sw_h
+                        item.checked, hov, foc_item, item.muted, rx_ctrl, sw_w, sw_h
                     );
                     break;
 
                 case SettingsItemKind::ActionButton:
-                    draw_neutral_button(
-                        g, item.rect, rx_ctrl, app_tokens_, item.label,
-                        item.primary_accent ? font_bold : font_reg,
-                        item.primary_accent, item.enabled, hov, false
-                    );
+                    if (is_macro_preset_id_sw(item.id)) {
+                        const float x = static_cast<float>(item.rect.left);
+                        const float y_c = static_cast<float>(item.rect.top);
+                        const float w_c = static_cast<float>(item.rect.right - item.rect.left);
+                        const float h_c = static_cast<float>(item.rect.bottom - item.rect.top);
+                        if (w_c > 0.0f && h_c > 0.0f) {
+                            uint32_t bg = app_tokens_.bg_elevated;
+                            uint32_t bd = app_tokens_.border_rgba;
+                            uint32_t fg = app_tokens_.text_secondary;
+                            BYTE fg_a = 255;
+                            float bd_w = 1.0f;
+                            if (!item.enabled) {
+                                bg = app_tokens_.bg_surface;
+                                bd = app_tokens_.border_rgba;
+                                fg = theme_muted_text_rgb(app_tokens_);
+                                fg_a = 140;
+                            } else if (item.selected) {
+                                bg = lotus_theme_alpha_blend(app_tokens_.accent_subtle_rgba, app_tokens_.bg_elevated);
+                                bd = foc_item
+                                    ? LOTUS_RGBA(LOTUS_COLOR_R(app_tokens_.accent_solid),
+                                                 LOTUS_COLOR_G(app_tokens_.accent_solid),
+                                                 LOTUS_COLOR_B(app_tokens_.accent_solid), 255)
+                                    : app_tokens_.accent_border_rgba;
+                                bd_w = foc_item ? 1.5f : 1.0f;
+                                fg = app_tokens_.accent_text;
+                            } else {
+                                bg = hov ? app_tokens_.bg_hover : app_tokens_.bg_elevated;
+                                bd = foc_item
+                                    ? LOTUS_RGBA(LOTUS_COLOR_R(app_tokens_.accent_solid),
+                                                 LOTUS_COLOR_G(app_tokens_.accent_solid),
+                                                 LOTUS_COLOR_B(app_tokens_.accent_solid), 255)
+                                    : (hov ? app_tokens_.border_strong_rgba : app_tokens_.border_rgba);
+                                bd_w = foc_item ? 1.5f : 1.0f;
+                                fg = hov ? app_tokens_.text_primary : app_tokens_.text_secondary;
+                            }
+                            draw_rounded_card(g, item.rect, rx_thumb, bg, bd, bd_w);
+                            Gdiplus::SolidBrush pb(to_gdip(fg, fg_a));
+                            Gdiplus::RectF prc(x + 3.0f, y_c, std::max(6.0f, w_c - 6.0f), h_c);
+                            g.DrawString(item.label.c_str(), -1, &font_sm, prc, &fmt_center, &pb);
+                        }
+                    } else {
+                        draw_neutral_button(
+                            g, item.rect, rx_ctrl, app_tokens_, item.label,
+                            item.primary_accent ? font_bold : font_reg,
+                            item.primary_accent, item.enabled, hov, foc_item
+                        );
+                    }
                     break;
+
+                case SettingsItemKind::HotkeyRecorder: {
+                    const float x = static_cast<float>(item.rect.left);
+                    const float y_c = static_cast<float>(item.rect.top);
+                    const float w_c = static_cast<float>(item.rect.right - item.rect.left);
+                    const float h_c = static_cast<float>(item.rect.bottom - item.rect.top);
+                    if (w_c <= 0.0f || h_c <= 0.0f) break;
+
+                    const bool is_rec = (item.enabled && item.selected);
+                    const bool is_err = (is_rec && layout_.macro_hotkey_is_error);
+                    uint32_t bg_rgb = app_tokens_.bg_input;
+                    uint32_t bd_rgba = app_tokens_.border_strong_rgba;
+                    float bd_w = 1.0f;
+
+                    if (!item.enabled) {
+                        bg_rgb = app_tokens_.bg_surface;
+                        bd_rgba = app_tokens_.border_rgba;
+                    } else if (is_err) {
+                        bg_rgb = lotus_theme_alpha_blend(app_tokens_.accent_subtle_rgba, app_tokens_.bg_input);
+                        bd_rgba = LOTUS_RGBA(LOTUS_COLOR_R(app_tokens_.danger),
+                                             LOTUS_COLOR_G(app_tokens_.danger),
+                                             LOTUS_COLOR_B(app_tokens_.danger), 255);
+                        bd_w = 1.5f;
+                    } else if (is_rec || foc_item) {
+                        bg_rgb = is_rec
+                            ? lotus_theme_alpha_blend(app_tokens_.accent_subtle_rgba, app_tokens_.bg_input)
+                            : (hov ? app_tokens_.bg_hover : app_tokens_.bg_input);
+                        bd_rgba = LOTUS_RGBA(LOTUS_COLOR_R(app_tokens_.accent_solid),
+                                             LOTUS_COLOR_G(app_tokens_.accent_solid),
+                                             LOTUS_COLOR_B(app_tokens_.accent_solid), 255);
+                        bd_w = 1.5f;
+                    } else if (hov) {
+                        bg_rgb = app_tokens_.bg_hover;
+                    }
+
+                    draw_rounded_card(g, item.rect, rx_ctrl, bg_rgb, bd_rgba, bd_w);
+
+                    const float pad_in = static_cast<float>(ui_scale_dip(8, dpi_));
+                    if (is_rec) {
+                        const bool has_preview = !macro_hotkey_preview_.empty();
+                        const uint32_t fg = has_preview ? app_tokens_.accent_text : app_tokens_.text_primary;
+                        Gdiplus::SolidBrush tb(to_gdip(fg));
+                        Gdiplus::RectF trc(x + pad_in, y_c, std::max(10.0f, w_c - pad_in * 2.0f), h_c);
+                        g.DrawString(item.value_text.c_str(), -1, has_preview ? &font_bold : &font_sm, trc, &fmt_left, &tb);
+                    } else {
+                        const std::wstring chg_lbl = item.enabled ? ui_str(lang, LOTUS_STR_MACRO_KEY_CHANGE) : L"";
+                        float right_reserved = 0.0f;
+                        if (!chg_lbl.empty()) {
+                            Gdiplus::RectF chg_m;
+                            g.MeasureString(chg_lbl.c_str(), -1, &font_sm, Gdiplus::PointF(0, 0), &chg_m);
+                            right_reserved = std::min(w_c * 0.42f, chg_m.Width + static_cast<float>(ui_scale_dip(8, dpi_)));
+                            Gdiplus::StringFormat fmt_right;
+                            fmt_right.SetAlignment(Gdiplus::StringAlignmentFar);
+                            fmt_right.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                            fmt_right.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+                            fmt_right.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+                            Gdiplus::SolidBrush cb(to_gdip(theme_muted_text_rgb(app_tokens_)));
+                            Gdiplus::RectF crc(x + w_c - pad_in - right_reserved, y_c, right_reserved, h_c);
+                            g.DrawString(chg_lbl.c_str(), -1, &font_sm, crc, &fmt_right, &cb);
+                        }
+                        Gdiplus::SolidBrush tb(to_gdip(
+                            item.enabled ? app_tokens_.text_primary : theme_muted_text_rgb(app_tokens_),
+                            item.enabled ? 255 : 150
+                        ));
+                        Gdiplus::RectF trc(
+                            x + pad_in,
+                            y_c,
+                            std::max(10.0f, w_c - pad_in * 2.0f - (right_reserved > 0.0f ? right_reserved + 4.0f : 0.0f)),
+                            h_c
+                        );
+                        g.DrawString(item.value_text.c_str(), -1, &font_bold, trc, &fmt_left, &tb);
+                    }
+                    break;
+                }
 
                 case SettingsItemKind::ColorSwatch:
                     draw_rounded_card(
@@ -2316,8 +3601,12 @@ void SettingsWindow::paint(HDC target_dc) {
                         item.rect,
                         rx_ctrl,
                         cfg_.theme.accent_custom_rgb,
-                        hov ? LOTUS_RGBA(255, 255, 255, 220) : app_tokens_.border_strong_rgba,
-                        hov ? 1.8f : 1.0f
+                        foc_item
+                            ? LOTUS_RGBA(LOTUS_COLOR_R(app_tokens_.accent_solid),
+                                         LOTUS_COLOR_G(app_tokens_.accent_solid),
+                                         LOTUS_COLOR_B(app_tokens_.accent_solid), 255)
+                            : (hov ? LOTUS_RGBA(255, 255, 255, 220) : app_tokens_.border_strong_rgba),
+                        (foc_item || hov) ? 1.8f : 1.0f
                     );
                     break;
 
@@ -2337,18 +3626,26 @@ void SettingsWindow::paint(HDC target_dc) {
                         Gdiplus::SolidBrush hf(to_gdip(app_tokens_.bg_hover));
                         g.FillPath(&hf, &rpath);
                     }
+                    if (foc_item) {
+                        Gdiplus::Pen fp(to_gdip(app_tokens_.accent_solid), 1.25f);
+                        g.DrawPath(&fp, &rpath);
+                    }
 
                     if (!item.value_text.empty()) {
                         const float kw = static_cast<float>(ui_scale_dip(86, dpi_));
-                        Gdiplus::SolidBrush kb(to_gdip(app_tokens_.text_primary));
+                        const uint32_t k_rgb = item.muted ? theme_muted_text_rgb(app_tokens_) : app_tokens_.text_primary;
+                        const uint32_t v_rgb = item.muted ? theme_muted_text_rgb(app_tokens_) : app_tokens_.text_secondary;
+                        const BYTE alpha = item.muted ? 150 : 255;
+                        Gdiplus::SolidBrush kb(to_gdip(k_rgb, alpha));
                         g.DrawString(item.label.c_str(), -1, &font_sm_b,
                                      Gdiplus::RectF(rx + 6.0f, ry, kw, rh), &fmt_left, &kb);
-                        Gdiplus::SolidBrush vb(to_gdip(app_tokens_.text_secondary));
+                        Gdiplus::SolidBrush vb(to_gdip(v_rgb, alpha));
                         g.DrawString(item.value_text.c_str(), -1, &font_sm,
                                      Gdiplus::RectF(rx + kw + 10.0f, ry, std::max(20.0f, rw - kw - 14.0f), rh),
                                      &fmt_left, &vb);
                     } else {
-                        Gdiplus::SolidBrush tb(to_gdip(app_tokens_.text_primary));
+                        const uint32_t t_rgb = item.muted ? theme_muted_text_rgb(app_tokens_) : app_tokens_.text_primary;
+                        Gdiplus::SolidBrush tb(to_gdip(t_rgb, item.muted ? 150 : 255));
                         g.DrawString(item.label.c_str(), -1, item.selected ? &font_sm_b : &font_sm,
                                      Gdiplus::RectF(rx + 6.0f, ry, std::max(20.0f, rw - 12.0f), rh),
                                      &fmt_left, &tb);
@@ -2360,12 +3657,35 @@ void SettingsWindow::paint(HDC target_dc) {
                     break;
             }
         }
+
+        // 8. Draw list scrollbar thumbs after ListRow hover/selection fills so they stay visible
+        if (layout_.expanded) {
+            if (layout_.active_tab == SettingsTab::Macros && !layout_.filtered_macro_indices.empty()) {
+                draw_list_scrollbar_thumb(
+                    g, layout_.macro_list_rect,
+                    static_cast<int>(layout_.filtered_macro_indices.size()), kMacroListVisibleRows, macro_scroll_,
+                    app_tokens_, dpi_
+                );
+            } else if (layout_.active_tab == SettingsTab::Apps) {
+                if (!cfg_.excluded_apps.empty()) {
+                    draw_list_scrollbar_thumb(
+                        g, layout_.excluded_list_rect,
+                        static_cast<int>(cfg_.excluded_apps.size()), 3, excluded_scroll_,
+                        app_tokens_, dpi_
+                    );
+                }
+                if (!layout_.special_case_keys.empty()) {
+                    draw_list_scrollbar_thumb(
+                        g, layout_.special_list_rect,
+                        static_cast<int>(layout_.special_case_keys.size()), 2, special_scroll_,
+                        app_tokens_, dpi_
+                    );
+                }
+            }
+        }
     }
 
-    BitBlt(target_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-    SelectObject(mem_dc, old);
-    DeleteObject(bmp);
-    DeleteDC(mem_dc);
+    backbuffer_.blit(target_dc, w, h, need_full ? nullptr : dirty_rect);
 }
 
 LRESULT CALLBACK SettingsWindow::edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2373,8 +3693,25 @@ LRESULT CALLBACK SettingsWindow::edit_subclass_proc(HWND hwnd, UINT msg, WPARAM 
     int idx = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(hwnd, L"LotusEditIdx")));
     WNDPROC orig = (self && idx >= 0 && idx < 6) ? self->orig_edit_procs_[idx] : nullptr;
 
-    if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
+    if (msg == WM_SETFOCUS) {
+        if (self && self->macro_hotkey_recording_) {
+            self->cancel_macro_hotkey_recording(true);
+        }
         if (self && self->hwnd_) InvalidateRect(self->hwnd_, nullptr, FALSE);
+    } else if (msg == WM_KILLFOCUS) {
+        if (self && self->hwnd_) InvalidateRect(self->hwnd_, nullptr, FALSE);
+    } else if (msg == WM_KEYDOWN && wParam == 'A' &&
+               (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+               (GetKeyState(VK_MENU) & 0x8000) == 0) {
+        SendMessageW(hwnd, EM_SETSEL, 0, -1);
+        return 0;
+    } else if (msg == WM_KEYDOWN && wParam == VK_TAB && self) {
+        bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        self->cycle_focus_tab(shift_down ? -1 : 1);
+        return 0;
+    } else if (msg == WM_KEYDOWN && wParam == VK_ESCAPE && self) {
+        self->hide();
+        return 0;
     } else if (msg == WM_KEYDOWN && wParam == VK_RETURN && self) {
         if (idx == static_cast<int>(SettingsEditId::MacroKey) ||
             idx == static_cast<int>(SettingsEditId::MacroVal)) {
@@ -2393,6 +3730,8 @@ LRESULT CALLBACK SettingsWindow::edit_subclass_proc(HWND hwnd, UINT msg, WPARAM 
             self->apply_custom_accent_hex(self->get_edit_utf8(hwnd));
             return 0;
         }
+    } else if (msg == WM_CHAR && (wParam == 0x01 || wParam == '\t' || wParam == 0x1B || wParam == '\r')) {
+        return 0;
     }
     return orig ? CallWindowProcW(orig, hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
 }
@@ -2415,10 +3754,103 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_ERASEBKGND:
             return 1;
 
+        case WM_GETOBJECT:
+            return a11y_slot_.handle_wm_getobject(hwnd_, wParam, lParam, [this]() {
+                AccessibleWindowHost host;
+                LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
+                host.window_name = ui_str(lang, LOTUS_STR_SETTINGS_TITLE);
+                struct ItemRef {
+                    SettingsItemId id;
+                    int extra_index;
+                };
+                std::vector<ItemRef> item_refs;
+                for (size_t i = 0; i < layout_.items.size(); ++i) {
+                    const auto& it = layout_.items[i];
+                    if (!it.interactive) continue;
+                    AccessibleItemInfo ai;
+                    ai.client_rect = it.rect;
+                    ai.name = it.label;
+                    ai.value = it.value_text;
+                    switch (it.kind) {
+                        case SettingsItemKind::ToggleSwitch:
+                        case SettingsItemKind::StatusToggle:
+                        case SettingsItemKind::Checkbox:
+                        case SettingsItemKind::ExpandToggle:
+                            ai.role = ROLE_SYSTEM_CHECKBUTTON;
+                            if (it.checked) ai.state |= STATE_SYSTEM_CHECKED;
+                            break;
+                        case SettingsItemKind::SegmentedPill:
+                            ai.role = ROLE_SYSTEM_RADIOBUTTON;
+                            if (it.checked || it.selected) ai.state |= STATE_SYSTEM_CHECKED;
+                            break;
+                        case SettingsItemKind::TabButton:
+                            ai.role = ROLE_SYSTEM_PAGETAB;
+                            if (it.selected) ai.state |= STATE_SYSTEM_SELECTED;
+                            break;
+                        case SettingsItemKind::Dropdown:
+                            ai.role = ROLE_SYSTEM_DROPLIST;
+                            break;
+                        case SettingsItemKind::ListRow:
+                            ai.role = ROLE_SYSTEM_LISTITEM;
+                            if (it.selected) ai.state |= STATE_SYSTEM_SELECTED;
+                            break;
+                        case SettingsItemKind::HotkeyRecorder:
+                            ai.role = ROLE_SYSTEM_PUSHBUTTON;
+                            if (it.selected) ai.state |= STATE_SYSTEM_PRESSED;
+                            break;
+                        default:
+                            ai.role = ROLE_SYSTEM_PUSHBUTTON;
+                            if (is_macro_preset_id_sw(it.id)) {
+                                ai.value.clear();
+                                if (it.selected) ai.state |= STATE_SYSTEM_CHECKED;
+                            }
+                            break;
+                    }
+                    if (!it.enabled) {
+                        ai.state |= STATE_SYSTEM_UNAVAILABLE;
+                    }
+                    if (static_cast<int>(i) == focused_idx_) {
+                        host.focused_child_index = static_cast<int>(host.items.size());
+                    }
+                    item_refs.push_back(ItemRef{ it.id, it.extra_index });
+                    host.items.push_back(std::move(ai));
+                }
+                if (layout_.expanded && layout_.active_tab == SettingsTab::Macros &&
+                    !layout_.macro_hotkey_hint_text.empty() &&
+                    layout_.macro_hotkey_hint_rect.bottom > layout_.macro_hotkey_hint_rect.top) {
+                    AccessibleItemInfo hint_ai;
+                    hint_ai.client_rect = layout_.macro_hotkey_hint_rect;
+                    hint_ai.name = layout_.macro_hotkey_hint_text;
+                    hint_ai.role = layout_.macro_hotkey_is_error ? ROLE_SYSTEM_ALERT : ROLE_SYSTEM_STATICTEXT;
+                    hint_ai.state = STATE_SYSTEM_READONLY;
+                    hint_ai.has_default_action = false;
+                    host.items.push_back(std::move(hint_ai));
+                }
+                host.on_do_default_action = [this, item_refs](int child_idx) {
+                    if (!hwnd_ || !IsWindow(hwnd_) || !IsWindowVisible(hwnd_)) return;
+                    if (child_idx < 0 || static_cast<size_t>(child_idx) >= item_refs.size()) return;
+                    const ItemRef target = item_refs[static_cast<size_t>(child_idx)];
+                    for (const auto& it : layout_.items) {
+                        if (it.id == target.id && it.extra_index == target.extra_index &&
+                            it.interactive && it.enabled) {
+                            activate_item(it);
+                            break;
+                        }
+                    }
+                };
+                return host;
+            });
+
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORSTATIC: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
-            SetTextColor(hdc, lotus_theme_to_colorref(app_tokens_.text_primary));
+            HWND child_ed = reinterpret_cast<HWND>(lParam);
+            bool disabled_macro_ed = !cfg_.macro_enabled &&
+                (child_ed == edit_ctrls_[static_cast<int>(SettingsEditId::MacroSearch)] ||
+                 child_ed == edit_ctrls_[static_cast<int>(SettingsEditId::MacroKey)] ||
+                 child_ed == edit_ctrls_[static_cast<int>(SettingsEditId::MacroVal)]);
+            SetTextColor(hdc, lotus_theme_to_colorref(
+                disabled_macro_ed ? theme_muted_text_rgb(app_tokens_) : app_tokens_.text_primary));
             SetBkColor(hdc, lotus_theme_to_colorref(app_tokens_.bg_input));
             return reinterpret_cast<LRESULT>(edit_bg_brush_);
         }
@@ -2433,13 +3865,13 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC dc = BeginPaint(hwnd_, &ps);
-            paint(dc);
+            paint(dc, &ps.rcPaint);
             EndPaint(hwnd_, &ps);
             return 0;
         }
 
         case WM_PRINTCLIENT:
-            paint(reinterpret_cast<HDC>(wParam));
+            paint(reinterpret_cast<HDC>(wParam), nullptr);
             return 0;
 
         case WM_MOUSEMOVE: {
@@ -2451,10 +3883,42 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (TrackMouseEvent(&tme)) mouse_tracking_ = true;
             }
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            if (drag_scroll_target_ != 0 && expanded_) {
+                auto apply_drag = [&](const RECT& rc, int total_items, int visible_rows, int& scroll_val) {
+                    const int max_s = std::max(0, total_items - visible_rows);
+                    if (max_s <= 0) {
+                        scroll_val = 0;
+                        return;
+                    }
+                    const int pad = ui_scale_dip(4, dpi_);
+                    const int top = rc.top + pad;
+                    const int track_h = std::max(1, static_cast<int>(rc.bottom - rc.top) - pad * 2);
+                    const float ratio = std::max(0.0f, std::min(1.0f, static_cast<float>(pt.y - top) / static_cast<float>(track_h)));
+                    int next_s = static_cast<int>(ratio * static_cast<float>(max_s) + 0.5f);
+                    scroll_val = std::max(0, std::min(next_s, max_s));
+                };
+                int old_macro = macro_scroll_;
+                int old_excl = excluded_scroll_;
+                int old_spec = special_scroll_;
+                if (drag_scroll_target_ == 1 && active_tab_ == SettingsTab::Macros) {
+                    apply_drag(layout_.macro_list_rect, static_cast<int>(layout_.filtered_macro_indices.size()), kMacroListVisibleRows, macro_scroll_);
+                } else if (drag_scroll_target_ == 2 && active_tab_ == SettingsTab::Apps) {
+                    apply_drag(layout_.excluded_list_rect, static_cast<int>(cfg_.excluded_apps.size()), 3, excluded_scroll_);
+                } else if (drag_scroll_target_ == 3 && active_tab_ == SettingsTab::Apps) {
+                    apply_drag(layout_.special_list_rect, static_cast<int>(layout_.special_case_keys.size()), 2, special_scroll_);
+                }
+                if (macro_scroll_ != old_macro || excluded_scroll_ != old_excl || special_scroll_ != old_spec) {
+                    recompute_layout_only();
+                }
+                return 0;
+            }
             int idx = hit_test_settings(layout_, pt);
             if (idx != hovered_idx_) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_idx_ >= 0 && hovered_idx_ < n) ? &layout_.items[static_cast<size_t>(hovered_idx_)].rect : nullptr;
+                const RECT* new_r = (idx >= 0 && idx < n) ? &layout_.items[static_cast<size_t>(idx)].rect : nullptr;
                 hovered_idx_ = idx;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, new_r);
             }
             return 0;
         }
@@ -2462,19 +3926,168 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_MOUSELEAVE:
             mouse_tracking_ = false;
             if (hovered_idx_ != -1) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_idx_ >= 0 && hovered_idx_ < n) ? &layout_.items[static_cast<size_t>(hovered_idx_)].rect : nullptr;
                 hovered_idx_ = -1;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, nullptr);
             }
             return 0;
 
-        case WM_LBUTTONUP: {
+        case WM_LBUTTONDOWN: {
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-            int idx = hit_test_settings(layout_, pt);
-            if (idx >= 0) {
-                activate_item(layout_.items[static_cast<size_t>(idx)]);
+            drag_scroll_target_ = 0;
+            pressed_idx_ = -1;
+            if (expanded_) {
+                const int sb_hit_w = ui_scale_dip(14, dpi_);
+                auto hit_sb = [&](const RECT& rc, int total_items, int visible_rows) {
+                    if (total_items <= visible_rows) return false;
+                    RECT sb{ rc.right - sb_hit_w, rc.top, rc.right, rc.bottom };
+                    return PtInRect(&sb, pt) != FALSE;
+                };
+                if (active_tab_ == SettingsTab::Macros && hit_sb(layout_.macro_list_rect, static_cast<int>(layout_.filtered_macro_indices.size()), kMacroListVisibleRows)) {
+                    drag_scroll_target_ = 1;
+                } else if (active_tab_ == SettingsTab::Apps && hit_sb(layout_.excluded_list_rect, static_cast<int>(cfg_.excluded_apps.size()), 3)) {
+                    drag_scroll_target_ = 2;
+                } else if (active_tab_ == SettingsTab::Apps && hit_sb(layout_.special_list_rect, static_cast<int>(layout_.special_case_keys.size()), 2)) {
+                    drag_scroll_target_ = 3;
+                }
+                if (drag_scroll_target_ != 0) {
+                    cancel_macro_hotkey_recording(true);
+                    SetCapture(hwnd_);
+                    SendMessageW(hwnd_, WM_MOUSEMOVE, wParam, lParam);
+                    return 0;
+                }
+            }
+            pressed_idx_ = hit_test_settings(layout_, pt);
+            if (macro_hotkey_recording_ && pressed_idx_ < 0) {
+                cancel_macro_hotkey_recording(true);
+            }
+            has_press_down_ = true;
+            if (pressed_idx_ >= 0 && IsWindowVisible(hwnd_)) {
+                SetCapture(hwnd_);
             }
             return 0;
         }
+
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            drag_scroll_target_ = 0;
+            pressed_idx_ = -1;
+            has_press_down_ = false;
+            return 0;
+
+        case WM_LBUTTONUP: {
+            if (drag_scroll_target_ != 0) {
+                drag_scroll_target_ = 0;
+                pressed_idx_ = -1;
+                has_press_down_ = false;
+                if (GetCapture() == hwnd_) ReleaseCapture();
+                return 0;
+            }
+            if (GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
+            bool had_down = has_press_down_;
+            int expected = pressed_idx_;
+            has_press_down_ = false;
+            pressed_idx_ = -1;
+            POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            int idx = hit_test_settings(layout_, pt);
+            if (idx >= 0 && (!had_down || idx == expected)) {
+                const SettingsItemRect clicked_item = layout_.items[static_cast<size_t>(idx)];
+                if (macro_hotkey_recording_ && clicked_item.id != SettingsItemId::MacroHotkeyRecorder) {
+                    cancel_macro_hotkey_recording(true);
+                }
+                focused_idx_ = idx;
+                activate_item(clicked_item);
+            }
+            return 0;
+        }
+
+        case WM_KILLFOCUS:
+            if (macro_hotkey_recording_) {
+                cancel_macro_hotkey_recording(true);
+            }
+            return 0;
+
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE && macro_hotkey_recording_) {
+                cancel_macro_hotkey_recording(true);
+            }
+            break;
+
+        case WM_SYSKEYDOWN:
+            if (handle_macro_hotkey_keydown(wParam, lParam)) {
+                return 0;
+            }
+            break;
+
+        case WM_KEYDOWN: {
+            if (handle_macro_hotkey_keydown(wParam, lParam)) {
+                return 0;
+            }
+            if (wParam == VK_ESCAPE) {
+                if (dropdown_.is_visible()) {
+                    dropdown_.dismiss();
+                } else {
+                    hide();
+                }
+                return 0;
+            }
+            if (wParam == VK_TAB) {
+                bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                cycle_focus_tab(shift_down ? -1 : 1);
+                return 0;
+            }
+            if (wParam == VK_DOWN) {
+                move_focus(1);
+                return 0;
+            }
+            if (wParam == VK_UP) {
+                move_focus(-1);
+                return 0;
+            }
+            if (wParam == VK_LEFT || wParam == VK_RIGHT) {
+                if (focused_idx_ >= 0 && static_cast<size_t>(focused_idx_) < layout_.items.size() &&
+                    layout_.items[static_cast<size_t>(focused_idx_)].kind == SettingsItemKind::TabButton) {
+                    const int dir = (wParam == VK_RIGHT) ? 1 : -1;
+                    int cur_t = static_cast<int>(active_tab_);
+                    int next_t = (cur_t + dir + 4) % 4;
+                    set_active_tab(static_cast<SettingsTab>(next_t));
+                    return 0;
+                }
+                move_focus((wParam == VK_RIGHT) ? 1 : -1);
+                return 0;
+            }
+            if ((wParam == VK_SPACE || wParam == VK_RETURN) &&
+                focused_idx_ >= 0 &&
+                static_cast<size_t>(focused_idx_) < layout_.items.size()) {
+                const auto& item = layout_.items[static_cast<size_t>(focused_idx_)];
+                if (item.interactive && item.enabled) {
+                    NotifyWinEvent(EVENT_OBJECT_STATECHANGE, hwnd_, OBJID_CLIENT, CHILDID_SELF);
+                    activate_item(item);
+                }
+                return 0;
+            }
+            break;
+        }
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (handle_macro_hotkey_keyup(wParam, lParam)) {
+                return 0;
+            }
+            break;
+
+        case WM_CHAR:
+        case WM_SYSCHAR:
+            if (macro_hotkey_recording_) {
+                return 0;
+            }
+            if (msg == WM_CHAR && (wParam == VK_TAB || wParam == VK_ESCAPE || wParam == VK_RETURN)) {
+                return 0;
+            }
+            break;
 
         case WM_MOUSEWHEEL: {
             if (!expanded_) break;
@@ -2483,28 +4096,32 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(hwnd_, &pt);
             if (active_tab_ == SettingsTab::Macros) {
-                int max_s = std::max(0, static_cast<int>(layout_.filtered_macro_indices.size()) - 4);
+                int max_s = std::max(0, static_cast<int>(layout_.filtered_macro_indices.size()) - kMacroListVisibleRows);
                 macro_scroll_ = std::max(0, std::min(macro_scroll_ + step, max_s));
-                rebuild_layout_and_resize();
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                recompute_layout_only();
                 return 0;
             } else if (active_tab_ == SettingsTab::Apps) {
                 if (PtInRect(&layout_.special_list_rect, pt)) {
                     int max_s = std::max(0, static_cast<int>(layout_.special_case_keys.size()) - 2);
                     special_scroll_ = std::max(0, std::min(special_scroll_ + step, max_s));
-                } else {
+                } else if (PtInRect(&layout_.excluded_list_rect, pt)) {
                     int max_s = std::max(0, static_cast<int>(cfg_.excluded_apps.size()) - 3);
                     excluded_scroll_ = std::max(0, std::min(excluded_scroll_ + step, max_s));
+                } else {
+                    break;
                 }
-                rebuild_layout_and_resize();
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                recompute_layout_only();
                 return 0;
             }
             break;
         }
 
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
         case WM_SETTINGCHANGE:
-            if (is_system_theme_change_msg(msg, lParam)) {
+            if (msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE || is_system_theme_change_msg(msg, lParam) ||
+                (lParam != 0 && _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"Accessibility") == 0)) {
+                lotus_theme_invalidate_win_os_cache();
                 LotusThemeTokens app_t{};
                 LotusThemeTokens tray_t{};
                 lotus_theme_resolve_from_config(&cfg_.theme, false, &app_t);
@@ -2515,7 +4132,7 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
 
         case WM_DPICHANGED:
-            set_dpi(HIWORD(wParam));
+            set_dpi(HIWORD(wParam), reinterpret_cast<const RECT*>(lParam));
             return 0;
 
         case WM_CLOSE:
@@ -2523,7 +4140,10 @@ LRESULT SettingsWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_DESTROY:
+            a11y_slot_.detach();
             dropdown_.dismiss();
+            backbuffer_.release();
+            font_cache_.release();
             for (int i = 0; i < 6; ++i) {
                 if (edit_ctrls_[i] && orig_edit_procs_[i]) {
                     SetWindowLongPtrW(edit_ctrls_[i], GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig_edit_procs_[i]));

@@ -157,13 +157,17 @@ void WinSound::worker_loop() {
 
         const std::vector<uint8_t>& wav = play_vi ? wav_vi_ : wav_en_;
         if (!wav.empty()) {
-            PlaySoundW(
-                reinterpret_cast<LPCWSTR>(wav.data()),
-                nullptr,
-                SND_MEMORY | SND_SYNC | SND_NODEFAULT
-            );
-            last_played_vi_.store(play_vi, std::memory_order_release);
-            played_count_.fetch_add(1, std::memory_order_relaxed);
+            PlaySoundW(nullptr, nullptr, 0);
+            if (PlaySoundW(
+                    reinterpret_cast<LPCWSTR>(wav.data()),
+                    nullptr,
+                    SND_MEMORY | SND_ASYNC | SND_NODEFAULT
+                ) != FALSE) {
+                last_played_vi_.store(play_vi, std::memory_order_release);
+                played_count_.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                suppressed_count_.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
 }
@@ -202,12 +206,12 @@ void WinSound::shutdown() {
         worker_started_ = false;
     }
 
-    if (!headless_.load(std::memory_order_acquire) && waveOutGetNumDevs() > 0) {
-        PlaySoundW(nullptr, nullptr, 0);
-    }
-
     if (to_join.joinable()) {
         to_join.join();
+    }
+
+    if (played_count_.load(std::memory_order_acquire) > 0 || !headless_.load(std::memory_order_acquire)) {
+        PlaySoundW(nullptr, nullptr, 0);
     }
 }
 

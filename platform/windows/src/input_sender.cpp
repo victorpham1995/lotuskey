@@ -65,19 +65,68 @@ bool contains_ci(const std::string& haystack, const char* needle) {
 
 } // namespace
 
+size_t Win32InputTransport::send_inputs_counted(const std::vector<INPUT>& inputs) {
+    if (inputs.empty()) return 0;
+    static constexpr size_t kMaxSendInputBatch = 512;
+    size_t total_sent = 0;
+    while (total_sent < inputs.size()) {
+        size_t chunk = inputs.size() - total_sent;
+        if (chunk > kMaxSendInputBatch) {
+            chunk = kMaxSendInputBatch;
+            // Never split a keydown/keyup pair or UTF-16 surrogate pair across SendInput batches.
+            auto is_key_up = [](const INPUT& ev) -> bool {
+                return ev.type == INPUT_KEYBOARD && (ev.ki.dwFlags & KEYEVENTF_KEYUP) != 0u;
+            };
+            auto is_unicode_down = [](const INPUT& ev) -> bool {
+                return ev.type == INPUT_KEYBOARD &&
+                       (ev.ki.dwFlags & KEYEVENTF_UNICODE) != 0u &&
+                       (ev.ki.dwFlags & KEYEVENTF_KEYUP) == 0u;
+            };
+            // Back off if we landed mid-keydown/keyup pair (next event is KEYUP for same key/unit)
+            while (chunk > 2 && is_key_up(inputs[total_sent + chunk])) {
+                --chunk;
+            }
+            // Back off if the last pair in this chunk is a high surrogate (0xD800..0xDBFF)
+            // whose matching low surrogate starts at total_sent + chunk
+            if (chunk >= 2) {
+                const INPUT& tail_prev = inputs[total_sent + chunk - 2];
+                const INPUT& next_head = inputs[total_sent + chunk];
+                if (is_unicode_down(tail_prev) &&
+                    tail_prev.ki.wScan >= 0xD800u && tail_prev.ki.wScan <= 0xDBFFu &&
+                    is_unicode_down(next_head) &&
+                    next_head.ki.wScan >= 0xDC00u && next_head.ki.wScan <= 0xDFFFu) {
+                    if (chunk > 2) {
+                        chunk -= 2;
+                    }
+                }
+            }
+        }
+        UINT sent = ::SendInput(
+            static_cast<UINT>(chunk),
+            const_cast<INPUT*>(inputs.data() + total_sent),
+            static_cast<int>(sizeof(INPUT))
+        );
+        total_sent += static_cast<size_t>(sent);
+        if (static_cast<size_t>(sent) < chunk) {
+            break;
+        }
+    }
+    return total_sent;
+}
+
 bool Win32InputTransport::send_inputs(const std::vector<INPUT>& inputs) {
     if (inputs.empty()) return true;
-    UINT sent = ::SendInput(
-        static_cast<UINT>(inputs.size()),
-        const_cast<INPUT*>(inputs.data()),
-        static_cast<int>(sizeof(INPUT))
-    );
-    return sent == static_cast<UINT>(inputs.size());
+    return send_inputs_counted(inputs) == inputs.size();
 }
 
 bool RecordingInputTransport::send_inputs(const std::vector<INPUT>& inputs) {
     events.insert(events.end(), inputs.begin(), inputs.end());
     return true;
+}
+
+size_t RecordingInputTransport::send_inputs_counted(const std::vector<INPUT>& inputs) {
+    events.insert(events.end(), inputs.begin(), inputs.end());
+    return inputs.size();
 }
 
 void RecordingInputTransport::clear() {
@@ -278,23 +327,28 @@ std::vector<INPUT> InputSender::build_replacement_inputs(
 }
 
 bool InputSender::send_backspaces(size_t count, const SendOptions& opts) {
+    last_sent_input_count_ = 0;
     if (count == 0) return true;
     return send_text_replacement(count, std::string{}, opts);
 }
 
 bool InputSender::send_utf8_text(const std::string& utf8) {
+    last_sent_input_count_ = 0;
     if (utf8.empty()) return true;
     return send_text_replacement(0, utf8, SendOptions{});
 }
 
 bool InputSender::send_virtual_key(WORD vk, bool extended) {
+    last_sent_input_count_ = 0;
     DWORD flags = extended ? KEYEVENTF_EXTENDEDKEY : 0u;
     WORD scan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
     std::vector<INPUT> inputs = {
         make_vk_input(vk, scan, flags),
         make_vk_input(vk, scan, flags | KEYEVENTF_KEYUP)
     };
-    return transport_ ? transport_->send_inputs(inputs) : false;
+    size_t sent = transport_ ? transport_->send_inputs_counted(inputs) : 0;
+    last_sent_input_count_ = sent;
+    return sent == inputs.size();
 }
 
 bool InputSender::send_text_replacement(
@@ -302,9 +356,12 @@ bool InputSender::send_text_replacement(
     const std::string& append_utf8,
     const SendOptions& opts
 ) {
+    last_sent_input_count_ = 0;
     std::vector<INPUT> inputs = build_replacement_inputs(backspace_count, append_utf8, opts);
     if (inputs.empty()) return true;
-    return transport_ ? transport_->send_inputs(inputs) : false;
+    size_t sent = transport_ ? transport_->send_inputs_counted(inputs) : 0;
+    last_sent_input_count_ = sent;
+    return sent == inputs.size();
 }
 
 bool InputSender::apply_diff(
@@ -312,6 +369,7 @@ bool InputSender::apply_diff(
     const std::string& new_utf8,
     const SendOptions& opts
 ) {
+    last_sent_input_count_ = 0;
     TextDiff diff = compute_diff(old_utf8, new_utf8);
     if (diff.backspace_count == 0 && diff.append_utf8.empty()) {
         return true;
@@ -321,9 +379,16 @@ bool InputSender::apply_diff(
 
 bool InputSender::is_browser_window_class(const std::string& class_name) {
     return contains_ci(class_name, "Chrome_OmniboxView") ||
-           contains_ci(class_name, "Chrome_WidgetWin") ||
-           contains_ci(class_name, "MozillaWindowClass") ||
-           contains_ci(class_name, "Omnibox");
+           contains_ci(class_name, "Omnibox") ||
+           contains_ci(class_name, "MozillaURLBar");
+}
+
+bool InputSender::is_url_bar_focus_class(const std::string& focus_class) {
+    return contains_ci(focus_class, "Chrome_OmniboxView") ||
+           contains_ci(focus_class, "Omnibox") ||
+           contains_ci(focus_class, "MozillaURLBar") ||
+           contains_ci(focus_class, "AddressDisplay") ||
+           contains_ci(focus_class, "SearchEditBox");
 }
 
 bool InputSender::is_browser_process_name(const std::string& exe_name_lower) {

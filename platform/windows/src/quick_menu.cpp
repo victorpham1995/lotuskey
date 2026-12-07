@@ -1,4 +1,5 @@
 #include "quick_menu.h"
+#include "ui_a11y_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -68,16 +69,14 @@ std::wstring format_quick_menu_hint(const WinConfig& cfg) {
 
     if (lang == LOTUS_LANG_EN) {
         if (has_grave) {
-            append_part(L"` menu");
             append_part(L"`` type `");
         }
         if (!toggle_badge.empty()) {
-            append_part(toggle_badge + L" toggle");
+            append_part(toggle_badge + L" switch");
         }
         append_part(L"Esc close");
     } else {
         if (has_grave) {
-            append_part(L"` m\u1edf");
             append_part(L"`` g\u00f5 `");
         }
         if (!toggle_badge.empty()) {
@@ -588,11 +587,14 @@ bool QuickMenuWindow::create(HINSTANCE hinstance, HWND owner_hwnd) {
 }
 
 void QuickMenuWindow::destroy() {
+    a11y_slot_.detach();
     if (hwnd_) {
         HWND w = hwnd_;
         hwnd_ = nullptr;
         DestroyWindow(w);
     }
+    backbuffer_.release();
+    font_cache_.release();
     destroy_window_app_icons(app_icon_big_, app_icon_small_);
 }
 
@@ -647,8 +649,12 @@ void QuickMenuWindow::show_at(
 }
 
 void QuickMenuWindow::dismiss() {
-    if (!hwnd_ || !IsWindowVisible(hwnd_)) return;
+    if (!hwnd_ || !IsWindowVisible(hwnd_)) {
+        backbuffer_.release();
+        return;
+    }
     ShowWindow(hwnd_, SW_HIDE);
+    backbuffer_.release();
     charset_open_ = false;
     hovered_idx_ = -1;
     focused_idx_ = -1;
@@ -738,13 +744,14 @@ void QuickMenuWindow::rebuild_layout_and_resize(bool keep_current_pos) {
 
 void QuickMenuWindow::apply_chrome() {
     if (!hwnd_) return;
-    apply_adaptive_window_chrome(
+    DwmApplyResult res = apply_adaptive_window_chrome(
         hwnd_,
         app_tokens_,
         cfg_.theme,
         WindowBackdropKind::TransientAcrylic,
         ui_scale_dip(kWindowOuterRadiusDip, dpi_)
     );
+    corner_applied_ = res.corner_applied;
 }
 
 void QuickMenuWindow::handle_action_result(const QuickMenuActionResult& res) {
@@ -753,13 +760,16 @@ void QuickMenuWindow::handle_action_result(const QuickMenuActionResult& res) {
     if (res.config_changed) {
         WinConfigManager::normalize(cfg_);
         rebuild_layout_and_resize(true);
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        if (hwnd_) {
+            NotifyWinEvent(EVENT_OBJECT_STATECHANGE, hwnd_, OBJID_CLIENT, CHILDID_SELF);
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         if (callbacks_.on_config_changed) {
             callbacks_.on_config_changed(cfg_, res.toggled_enabled);
         }
     } else if (res.charset_list_toggled) {
         rebuild_layout_and_resize(true);
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     }
 
     if (res.should_dismiss) {
@@ -784,13 +794,22 @@ void QuickMenuWindow::move_focus(int delta) {
         }
         if (layout_.items[static_cast<size_t>(idx)].interactive) {
             focused_idx_ = idx;
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            if (hwnd_) {
+                LONG child_id = 0;
+                for (int k = 0; k <= idx; ++k) {
+                    if (layout_.items[static_cast<size_t>(k)].interactive) ++child_id;
+                }
+                if (child_id > 0) {
+                    NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, child_id);
+                }
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
             return;
         }
     }
 }
 
-void QuickMenuWindow::paint(HDC target_dc) {
+void QuickMenuWindow::paint(HDC target_dc, const RECT* dirty_rect) {
     if (!hwnd_ || !target_dc) return;
 
     RECT rc{};
@@ -799,14 +818,10 @@ void QuickMenuWindow::paint(HDC target_dc) {
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    HDC mem_dc = CreateCompatibleDC(target_dc);
+    HDC mem_dc = backbuffer_.begin_paint(target_dc, w, h);
     if (!mem_dc) return;
-    HBITMAP bmp = CreateCompatibleBitmap(target_dc, w, h);
-    if (!bmp) {
-        DeleteDC(mem_dc);
-        return;
-    }
-    HGDIOBJ old = SelectObject(mem_dc, bmp);
+    font_cache_.ensure(dpi_);
+    const bool need_full = backbuffer_.consume_needs_full_clear();
 
     {
         Gdiplus::Graphics g(mem_dc);
@@ -819,16 +834,22 @@ void QuickMenuWindow::paint(HDC target_dc) {
 
         uint32_t border_rgb = lotus_theme_alpha_blend(app_tokens_.border_strong_rgba, app_tokens_.bg_surface);
         Gdiplus::Pen border_pen(to_gdip(border_rgb), 1.0f);
-        g.DrawRectangle(&border_pen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+        if (!corner_applied_) {
+            Gdiplus::GraphicsPath bpath;
+            add_rounded_rect_path(
+                bpath, 0.5f, 0.5f,
+                static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f,
+                static_cast<float>(ui_scale_dip(kWindowOuterRadiusDip, dpi_))
+            );
+            g.DrawPath(&border_pen, &bpath);
+        } else {
+            g.DrawRectangle(&border_pen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+        }
 
-        Gdiplus::FontFamily ff(L"Segoe UI");
-        const float px_reg = static_cast<float>(ui_scale_dip(12, dpi_));
-        const float px_sm = static_cast<float>(ui_scale_dip(11, dpi_));
-        const float px_kbd = static_cast<float>(ui_scale_dip(10, dpi_));
-        Gdiplus::Font font_reg(&ff, px_reg, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_bold(&ff, px_reg, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_sm(&ff, px_sm, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_kbd(&ff, px_kbd, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font& font_reg = font_cache_.reg();
+        const Gdiplus::Font& font_bold = font_cache_.bold();
+        const Gdiplus::Font& font_sm = font_cache_.sm();
+        const Gdiplus::Font& font_kbd = font_cache_.kbd();
 
         Gdiplus::StringFormat fmt_left;
         fmt_left.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -1027,10 +1048,7 @@ void QuickMenuWindow::paint(HDC target_dc) {
         }
     }
 
-    BitBlt(target_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-    SelectObject(mem_dc, old);
-    DeleteObject(bmp);
-    DeleteDC(mem_dc);
+    backbuffer_.blit(target_dc, w, h, need_full ? nullptr : dirty_rect);
 }
 
 LRESULT CALLBACK QuickMenuWindow::window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1051,16 +1069,73 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_ERASEBKGND:
             return 1;
 
+        case WM_GETOBJECT:
+            return a11y_slot_.handle_wm_getobject(hwnd_, wParam, lParam, [this]() {
+                if (layout_.items.empty()) {
+                    layout_ = compute_quick_menu_layout(cfg_, charset_open_, dpi_);
+                }
+                AccessibleWindowHost host;
+                LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
+                host.window_name = ui_str(lang, LOTUS_STR_APP_NAME);
+                std::vector<QuickMenuItemId> item_ids;
+                for (size_t i = 0; i < layout_.items.size(); ++i) {
+                    const auto& it = layout_.items[i];
+                    if (!it.interactive) continue;
+                    AccessibleItemInfo ai;
+                    ai.client_rect = it.rect;
+                    ai.name = it.label;
+                    switch (it.kind) {
+                        case QuickMenuItemKind::HeaderSwitch:
+                        case QuickMenuItemKind::CheckRow:
+                            ai.role = ROLE_SYSTEM_CHECKBUTTON;
+                            if (it.checked) ai.state |= STATE_SYSTEM_CHECKED;
+                            break;
+                        case QuickMenuItemKind::ModePill:
+                            ai.role = ROLE_SYSTEM_RADIOBUTTON;
+                            if (it.checked) ai.state |= STATE_SYSTEM_CHECKED;
+                            break;
+                        case QuickMenuItemKind::DropdownRow:
+                            ai.role = ROLE_SYSTEM_DROPLIST;
+                            break;
+                        case QuickMenuItemKind::CharsetOption:
+                            ai.role = ROLE_SYSTEM_LISTITEM;
+                            if (it.checked) ai.state |= STATE_SYSTEM_SELECTED;
+                            break;
+                        default:
+                            ai.role = ROLE_SYSTEM_PUSHBUTTON;
+                            break;
+                    }
+                    if (static_cast<int>(i) == focused_idx_) {
+                        host.focused_child_index = static_cast<int>(host.items.size());
+                    }
+                    item_ids.push_back(it.id);
+                    host.items.push_back(std::move(ai));
+                }
+                host.on_do_default_action = [this, item_ids](int child_idx) {
+                    if (!hwnd_ || !IsWindow(hwnd_) || !IsWindowVisible(hwnd_)) return;
+                    if (child_idx < 0 || static_cast<size_t>(child_idx) >= item_ids.size()) return;
+                    const QuickMenuItemId target_id = item_ids[static_cast<size_t>(child_idx)];
+                    for (const auto& it : layout_.items) {
+                        if (it.id == target_id && it.interactive) {
+                            QuickMenuActionResult res = apply_quick_menu_item_action(target_id, cfg_, charset_open_);
+                            handle_action_result(res);
+                            break;
+                        }
+                    }
+                };
+                return host;
+            });
+
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC dc = BeginPaint(hwnd_, &ps);
-            paint(dc);
+            paint(dc, &ps.rcPaint);
             EndPaint(hwnd_, &ps);
             return 0;
         }
 
         case WM_PRINTCLIENT:
-            paint(reinterpret_cast<HDC>(wParam));
+            paint(reinterpret_cast<HDC>(wParam), nullptr);
             return 0;
 
         case WM_MOUSEMOVE: {
@@ -1074,8 +1149,11 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_quick_menu(layout_, pt);
             if (idx != hovered_idx_) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_idx_ >= 0 && hovered_idx_ < n) ? &layout_.items[static_cast<size_t>(hovered_idx_)].rect : nullptr;
+                const RECT* new_r = (idx >= 0 && idx < n) ? &layout_.items[static_cast<size_t>(idx)].rect : nullptr;
                 hovered_idx_ = idx;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, new_r);
             }
             return 0;
         }
@@ -1083,15 +1161,40 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_MOUSELEAVE:
             mouse_tracking_ = false;
             if (hovered_idx_ != -1) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_idx_ >= 0 && hovered_idx_ < n) ? &layout_.items[static_cast<size_t>(hovered_idx_)].rect : nullptr;
                 hovered_idx_ = -1;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, nullptr);
             }
             return 0;
 
+        case WM_LBUTTONDOWN: {
+            POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            pressed_idx_ = hit_test_quick_menu(layout_, pt);
+            has_press_down_ = true;
+            if (pressed_idx_ >= 0 && IsWindowVisible(hwnd_)) {
+                SetCapture(hwnd_);
+            }
+            return 0;
+        }
+
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            pressed_idx_ = -1;
+            has_press_down_ = false;
+            return 0;
+
         case WM_LBUTTONUP: {
+            if (GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
+            bool had_down = has_press_down_;
+            int expected = pressed_idx_;
+            has_press_down_ = false;
+            pressed_idx_ = -1;
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_quick_menu(layout_, pt);
-            if (idx >= 0) {
+            if (idx >= 0 && (!had_down || idx == expected)) {
                 focused_idx_ = idx;
                 QuickMenuItemId id = layout_.items[static_cast<size_t>(idx)].id;
                 QuickMenuActionResult res = apply_quick_menu_item_action(id, cfg_, charset_open_);
@@ -1101,15 +1204,20 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
         }
 
         case WM_KEYDOWN: {
-            if (wParam == VK_DOWN) {
+            if (wParam == VK_TAB) {
+                bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                move_focus(shift_down ? -1 : 1);
+                return 0;
+            }
+            if (wParam == VK_DOWN || wParam == VK_RIGHT) {
                 move_focus(1);
                 return 0;
             }
-            if (wParam == VK_UP) {
+            if (wParam == VK_UP || wParam == VK_LEFT) {
                 move_focus(-1);
                 return 0;
             }
-            if (wParam == VK_RETURN && focused_idx_ >= 0 &&
+            if ((wParam == VK_RETURN || wParam == VK_SPACE) && focused_idx_ >= 0 &&
                 static_cast<size_t>(focused_idx_) < layout_.items.size()) {
                 QuickMenuItemId id = layout_.items[static_cast<size_t>(focused_idx_)].id;
                 QuickMenuActionResult res = apply_quick_menu_item_action(id, cfg_, charset_open_);
@@ -1124,6 +1232,12 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             break;
         }
 
+        case WM_CHAR:
+            if (wParam == VK_TAB || wParam == VK_ESCAPE || wParam == VK_RETURN) {
+                return 0;
+            }
+            break;
+
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE && !suppressing_deactivate_) {
                 if (GetTickCount64() - last_open_tick_ > 80) {
@@ -1132,8 +1246,12 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
 
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
         case WM_SETTINGCHANGE:
-            if (is_system_theme_change_msg(msg, lParam)) {
+            if (msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE || is_system_theme_change_msg(msg, lParam) ||
+                (lParam != 0 && _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"Accessibility") == 0)) {
+                lotus_theme_invalidate_win_os_cache();
                 LotusThemeTokens app_t{};
                 LotusThemeTokens tray_t{};
                 lotus_theme_resolve_from_config(&cfg_.theme, false, &app_t);
@@ -1148,6 +1266,9 @@ LRESULT QuickMenuWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
 
         case WM_DESTROY:
+            a11y_slot_.detach();
+            backbuffer_.release();
+            font_cache_.release();
             hwnd_ = nullptr;
             return 0;
 

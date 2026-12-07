@@ -20,6 +20,11 @@ inline constexpr GUID GUID_LotusKeyTsfProfile = {
     0x7a3e4c11, 0x9f2b, 0x4b8e, { 0xa1, 0xd5, 0x6c, 0x8f, 0x42, 0xe9, 0x0b, 0x12 }
 };
 
+// LotusKey TSF Preedit Display Attribute GUID: {7A3E4C12-9F2B-4B8E-A1D5-6C8F42E90B13}
+inline constexpr GUID GUID_LotusKeyTsfDisplayAttr = {
+    0x7a3e4c12, 0x9f2b, 0x4b8e, { 0xa1, 0xd5, 0x6c, 0x8f, 0x42, 0xe9, 0x0b, 0x13 }
+};
+
 inline constexpr wchar_t kLotusKeyTsfClsidStr[] = L"{7A3E4C10-9F2B-4B8E-A1D5-6C8F42E90B11}";
 inline constexpr wchar_t kLotusKeyTsfDesc[] = L"LotusKey Vietnamese (TSF)";
 inline constexpr LANGID kLotusKeyTsfLangId = MAKELANGID(LANG_VIETNAMESE, SUBLANG_DEFAULT); // 0x042A
@@ -30,6 +35,28 @@ inline constexpr LANGID kLotusKeyTsfLangId = MAKELANGID(LANG_VIETNAMESE, SUBLANG
 // MinGW compatibility definitions for Win8+ TSF interfaces & capability GUIDs
 // (Present in Windows SDK msctf.h + uuid.lib, missing in MinGW-w64 headers)
 // ---------------------------------------------------------------------------
+
+#ifndef TF_INVALID_GUIDATOM
+#define TF_INVALID_GUIDATOM ((TfGuidAtom)0)
+#endif
+
+#ifndef __ITfDisplayAttributeProvider_INTERFACE_DEFINED__
+#define __ITfDisplayAttributeProvider_INTERFACE_DEFINED__
+
+EXTERN_C __declspec(selectany) const IID IID_ITfDisplayAttributeProvider = {
+    0xfee47777, 0x163c, 0x4769, { 0x99, 0x6a, 0x6e, 0x9c, 0x50, 0xad, 0x8f, 0x54 }
+};
+
+struct ITfDisplayAttributeProvider : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo** ppEnum) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo** ppInfo) = 0;
+};
+
+#ifdef __CRT_UUID_DECL
+__CRT_UUID_DECL(ITfDisplayAttributeProvider, 0xfee47777, 0x163c, 0x4769, 0x99, 0x6a, 0x6e, 0x9c, 0x50, 0xad, 0x8f, 0x54)
+#endif
+
+#endif // __ITfDisplayAttributeProvider_INTERFACE_DEFINED__
 
 #ifndef __ITfTextInputProcessorEx_INTERFACE_DEFINED__
 #define __ITfTextInputProcessorEx_INTERFACE_DEFINED__

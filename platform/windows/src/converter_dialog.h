@@ -18,6 +18,7 @@
 #include "lotus_engine_rules.h"
 #include "lotus_strings.h"
 #include "lotus_theme.h"
+#include "ui_a11y_win.h"
 #include "ui_theme_win.h"
 #include "win_config.h"
 
@@ -114,6 +115,7 @@ enum class ConverterItemId {
     SrcCharsetDropdown,
     BtnSwapCharsets,
     DstCharsetDropdown,
+    CaseTransformDropdown,
     BtnConvertClipboard,
     BtnUndoClipboard,
     BtnConvertText,
@@ -138,6 +140,7 @@ struct ConverterLayout {
     RECT hotkey_badge_rect{};
     RECT src_label_rect{};
     RECT dst_label_rect{};
+    RECT case_label_rect{};
     RECT src_edit_frame_rect{};
     RECT src_edit_rect{};
     RECT dst_edit_frame_rect{};
@@ -178,7 +181,7 @@ public:
     void refresh_theme(const LotusThemeTokens& app_tokens);
     void set_language(LotusLang lang);
     void set_theme_config(const LotusThemeConfig& theme_cfg);
-    void set_dpi(UINT dpi);
+    void set_dpi(UINT dpi, const RECT* suggested_rect = nullptr);
 
     ClipboardConverterModel& model() { return model_; }
     const ClipboardConverterModel& model() const { return model_; }
@@ -202,13 +205,19 @@ private:
     void position_child_edits();
     void rebuild_layout_and_resize();
     void apply_chrome();
-    void paint(HDC target_dc);
+    void paint(HDC target_dc, const RECT* dirty_rect = nullptr);
     void activate_item(ConverterItemId id);
     void open_charset_dropdown(bool is_source);
+    void open_case_dropdown();
+    void move_focus(int delta);
+    void cycle_focus_tab(int delta);
     std::string get_edit_utf8(HWND edit) const;
     void set_edit_utf8(HWND edit, const std::string& utf8);
 
     GdiplusSession gdiplus_;
+    UiFontCache font_cache_;
+    UiOffscreenBuffer backbuffer_;
+    LotusAccessibleWindowSlot a11y_slot_;
     HINSTANCE hinstance_ = nullptr;
     HWND owner_hwnd_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -218,6 +227,10 @@ private:
     WNDPROC orig_dst_edit_proc_ = nullptr;
     HFONT edit_font_ = nullptr;
     HBRUSH edit_bg_brush_ = nullptr;
+    UINT last_edit_font_dpi_ = 0;
+    uint32_t last_edit_bg_rgb_ = 0;
+    bool last_edit_dark_ = false;
+    bool has_last_edit_style_ = false;
 
     UINT dpi_ = 96;
     LotusLang lang_ = LOTUS_LANG_VI;
@@ -231,7 +244,10 @@ private:
     std::wstring status_text_;
     bool status_is_error_ = false;
     int hovered_idx_ = -1;
-    int open_dropdown_kind_ = 0; // 0=none, 1=src, 2=dst
+    int focused_idx_ = -1;
+    int pressed_idx_ = -1;
+    bool has_press_down_ = false;
+    int open_dropdown_kind_ = 0; // 0=none, 1=src, 2=dst, 3=case
     bool mouse_tracking_ = false;
     HICON app_icon_big_ = nullptr;
     HICON app_icon_small_ = nullptr;

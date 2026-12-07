@@ -11,16 +11,19 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "lotus_strings.h"
 #include "lotus_theme.h"
 #include "tray_icons.h"
+#include "ui_a11y_win.h"
 #include "win_config.h"
 
 namespace Gdiplus {
 class Font;
+class FontFamily;
 class Graphics;
 class GraphicsPath;
 }
@@ -279,6 +282,92 @@ void draw_status_badge(
     const Gdiplus::Font& font
 );
 
+/// Minimal proportional scrollbar thumb rendered along the right edge of scrollable lists.
+void draw_list_scrollbar_thumb(
+    Gdiplus::Graphics& g,
+    const RECT& list_rc,
+    int total_items,
+    int visible_rows,
+    int scroll_offset,
+    const LotusThemeTokens& tokens,
+    UINT dpi
+);
+
+/// Invalidates old/new item bounding rectangles (expanded by `pad_px`) on hover/focus transitions.
+void invalidate_item_transition(HWND hwnd, const RECT* old_rc, const RECT* new_rc, int pad_px = 4);
+
+/// Returns true if item `item_rc` (expanded by `pad_px`) intersects `dirty_rect` (or `dirty_rect` is null/empty).
+inline bool rect_intersects_dirty(const RECT& item_rc, const RECT* dirty_rect, int pad_px = 6) {
+    if (!dirty_rect || dirty_rect->right <= dirty_rect->left || dirty_rect->bottom <= dirty_rect->top) {
+        return true;
+    }
+    return !(item_rc.right + pad_px <= dirty_rect->left ||
+             item_rc.left - pad_px >= dirty_rect->right ||
+             item_rc.bottom + pad_px <= dirty_rect->top ||
+             item_rc.top - pad_px >= dirty_rect->bottom);
+}
+
+/// Reusable per-window offscreen GDI backbuffer sized to `(width, height)`.
+class UiOffscreenBuffer {
+public:
+    UiOffscreenBuffer() = default;
+    ~UiOffscreenBuffer();
+
+    UiOffscreenBuffer(const UiOffscreenBuffer&) = delete;
+    UiOffscreenBuffer& operator=(const UiOffscreenBuffer&) = delete;
+
+    HDC begin_paint(HDC target_dc, int width, int height);
+    void blit(HDC target_dc, int width, int height, const RECT* dirty_rect = nullptr) const;
+    void release();
+    bool needs_full_clear() const { return needs_full_clear_; }
+    bool consume_needs_full_clear() {
+        bool v = needs_full_clear_;
+        needs_full_clear_ = false;
+        return v;
+    }
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+
+private:
+    HDC mem_dc_ = nullptr;
+    HBITMAP bmp_ = nullptr;
+    HGDIOBJ old_bmp_ = nullptr;
+    int width_ = 0;
+    int height_ = 0;
+    bool needs_full_clear_ = true;
+};
+
+/// DPI-keyed GDI+ Font cache (rebuilt only when DPI changes; release before GdiplusShutdown).
+class UiFontCache {
+public:
+    UiFontCache();
+    ~UiFontCache();
+
+    UiFontCache(const UiFontCache&) = delete;
+    UiFontCache& operator=(const UiFontCache&) = delete;
+
+    bool ensure(UINT dpi);
+    void release();
+
+    const Gdiplus::Font& title() const { return *title_; }
+    const Gdiplus::Font& reg() const { return *reg_; }
+    const Gdiplus::Font& bold() const { return *bold_; }
+    const Gdiplus::Font& sm() const { return *sm_; }
+    const Gdiplus::Font& sm_b() const { return *sm_b_; }
+    const Gdiplus::Font& kbd() const { return *kbd_; }
+
+private:
+    UINT dpi_ = 0;
+    std::unique_ptr<Gdiplus::FontFamily> family_;
+    std::unique_ptr<Gdiplus::Font> title_;
+    std::unique_ptr<Gdiplus::Font> reg_;
+    std::unique_ptr<Gdiplus::Font> bold_;
+    std::unique_ptr<Gdiplus::Font> sm_;
+    std::unique_ptr<Gdiplus::Font> sm_b_;
+    std::unique_ptr<Gdiplus::Font> kbd_;
+};
+
 /// Entry for ThemeDropdownPopup.
 struct DropdownOptionItem {
     int value = 0;
@@ -291,7 +380,7 @@ struct DropdownOptionItem {
 /// Lightweight themed GDI+ dropdown popup window (Acrylic + rounded + keyboard nav).
 class ThemeDropdownPopup {
 public:
-    ThemeDropdownPopup() = default;
+    ThemeDropdownPopup();
     ~ThemeDropdownPopup();
 
     ThemeDropdownPopup(const ThemeDropdownPopup&) = delete;
@@ -321,6 +410,9 @@ private:
     int hit_test_client(POINT pt) const;
 
     GdiplusSession gdiplus_;
+    UiFontCache font_cache_;
+    UiOffscreenBuffer backbuffer_;
+    LotusAccessibleWindowSlot a11y_slot_;
     HWND hwnd_ = nullptr;
     HWND owner_hwnd_ = nullptr;
     UINT dpi_ = 96;

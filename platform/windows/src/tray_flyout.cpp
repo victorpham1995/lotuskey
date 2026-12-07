@@ -1,4 +1,5 @@
 #include "tray_flyout.h"
+#include "ui_a11y_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -172,22 +173,6 @@ Gdiplus::Color to_gdip_argb(uint32_t argb) {
     );
 }
 
-void add_rounded_rect_path(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r) {
-    float max_r = std::min(w, h) * 0.5f;
-    float radius = std::max(0.0f, std::min(r, max_r));
-    if (radius <= 0.5f) {
-        path.AddRectangle(Gdiplus::RectF(x, y, w, h));
-        return;
-    }
-    float d = radius * 2.0f;
-    path.StartFigure();
-    path.AddArc(x, y, d, d, 180.0f, 90.0f);
-    path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
-    path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
-    path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
-    path.CloseFigure();
-}
-
 void draw_vector_checkmark(Gdiplus::Graphics& g, float cx, float cy, float sz, const Gdiplus::Color& color, float stroke_w) {
     Gdiplus::Pen pen(color, stroke_w);
     pen.SetStartCap(Gdiplus::LineCapRound);
@@ -223,11 +208,27 @@ void draw_vector_chevron(Gdiplus::Graphics& g, float cx, float cy, float sz, boo
     }
 }
 
-bool query_shell_tray_icon_rect(HWND host_hwnd, UINT icon_id, RECT& out_rect) {
-    HMODULE shell32 = GetModuleHandleW(L"shell32.dll");
-    if (!shell32) {
-        shell32 = LoadLibraryW(L"shell32.dll");
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800u
+#endif
+
+HMODULE load_system32_dll_flyout(const wchar_t* dll_name) {
+    if (!dll_name || dll_name[0] == L'\0') return nullptr;
+    if (HMODULE loaded = GetModuleHandleW(dll_name)) return loaded;
+    if (HMODULE mod = LoadLibraryExW(dll_name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        return mod;
     }
+    wchar_t sys_dir[MAX_PATH]{};
+    UINT len = GetSystemDirectoryW(sys_dir, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        std::wstring full = std::wstring(sys_dir, len) + L"\\" + dll_name;
+        return LoadLibraryW(full.c_str());
+    }
+    return nullptr;
+}
+
+bool query_shell_tray_icon_rect(HWND host_hwnd, UINT icon_id, RECT& out_rect) {
+    HMODULE shell32 = load_system32_dll_flyout(L"shell32.dll");
     if (!shell32) return false;
 
     using GetRectFn = HRESULT(WINAPI*)(const LotusNotifyIconIdentifier*, RECT*);
@@ -250,10 +251,9 @@ bool query_shell_tray_icon_rect(HWND host_hwnd, UINT icon_id, RECT& out_rect) {
 
 UINT query_dpi_for_point(POINT pt) {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    HMODULE shcore = GetModuleHandleW(L"shcore.dll");
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     if (mon) {
-        if (!shcore) shcore = LoadLibraryW(L"shcore.dll");
+        HMODULE shcore = load_system32_dll_flyout(L"shcore.dll");
         if (shcore) {
             using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
             auto fn = reinterpret_cast<GetDpiForMonitorFn>(
@@ -526,6 +526,7 @@ FlyoutLayout compute_flyout_layout(const WinConfig& cfg, TraySubmenu expanded_su
         const bool is_vn_flag = (cur_style == TrayIconStyle::FlagUs ||
                                  cur_style == TrayIconStyle::FlagUk ||
                                  cur_style == TrayIconStyle::FlagE);
+        const std::wstring shield_lbl = (lang == LOTUS_LANG_EN) ? L"Shield" : L"Khi\u00ean";
         push_row(FlyoutItemId::IcFlagVn, FlyoutItemKind::RadioOption, sub_row_h, true,
                  is_vn_flag, false, indent_px, str_w(lang, LOTUS_STR_IC_VN_FLAG));
         push_row(FlyoutItemId::IcMonogram, FlyoutItemKind::RadioOption, sub_row_h, true,
@@ -536,25 +537,32 @@ FlyoutLayout compute_flyout_layout(const WinConfig& cfg, TraySubmenu expanded_su
                  cur_style == TrayIconStyle::Badge, false, indent_px, str_w(lang, LOTUS_STR_IC_BADGE));
         push_row(FlyoutItemId::IcSymbolic, FlyoutItemKind::RadioOption, sub_row_h, true,
                  cur_style == TrayIconStyle::Minimal, false, indent_px, icon_minimal_label(lang));
+        push_row(FlyoutItemId::IcShield, FlyoutItemKind::RadioOption, sub_row_h, true,
+                 cur_style == TrayIconStyle::Shield, false, indent_px, shield_lbl);
         push_sep(indent_px);
         push_row(FlyoutItemId::OptTintTray, FlyoutItemKind::CheckOption, sub_row_h, true,
                  cfg.theme.tint_badge_icon, false, indent_px, str_w(lang, LOTUS_STR_OPT_TINT_TRAY));
     }
 
-    // 6. Submenu 4: Off-pair variant (US / UK / Neutral E when English)
-    const bool off_expanded = (expanded_submenu == TraySubmenu::OffPair);
-    std::wstring off_header = strip_trailing_colon(str_w(lang, LOTUS_STR_LBL_OFF_PAIR)) +
-                              L": " + off_pair_short_label(lang, cfg);
-    push_row(FlyoutItemId::SubOffPair, FlyoutItemKind::SubmenuHeader, row_h, true, false, off_expanded, 0, off_header);
+    // 6. Submenu 4: Off-pair variant (US / UK / Neutral E when flag icon is active)
+    const TrayIconStyle active_icon_style = parse_tray_icon_style(cfg.icon_style, cfg.flag_variant);
+    if (active_icon_style == TrayIconStyle::FlagUs ||
+        active_icon_style == TrayIconStyle::FlagUk ||
+        active_icon_style == TrayIconStyle::FlagE) {
+        const bool off_expanded = (expanded_submenu == TraySubmenu::OffPair);
+        std::wstring off_header = strip_trailing_colon(str_w(lang, LOTUS_STR_LBL_OFF_PAIR)) +
+                                  L": " + off_pair_short_label(lang, cfg);
+        push_row(FlyoutItemId::SubOffPair, FlyoutItemKind::SubmenuHeader, row_h, true, false, off_expanded, 0, off_header);
 
-    if (off_expanded) {
-        std::string fv = WinConfigManager::to_lower_ascii(cfg.flag_variant);
-        push_row(FlyoutItemId::IcFlagUs, FlyoutItemKind::RadioOption, sub_row_h, true,
-                 fv == "us" || (fv != "uk" && fv != "e"), false, indent_px, str_w(lang, LOTUS_STR_IC_OFF_US));
-        push_row(FlyoutItemId::IcFlagUk, FlyoutItemKind::RadioOption, sub_row_h, true,
-                 fv == "uk", false, indent_px, str_w(lang, LOTUS_STR_IC_OFF_UK));
-        push_row(FlyoutItemId::IcFlagE, FlyoutItemKind::RadioOption, sub_row_h, true,
-                 fv == "e", false, indent_px, str_w(lang, LOTUS_STR_IC_OFF_E));
+        if (off_expanded) {
+            std::string fv = WinConfigManager::to_lower_ascii(cfg.flag_variant);
+            push_row(FlyoutItemId::IcFlagUs, FlyoutItemKind::RadioOption, sub_row_h, true,
+                     fv == "us" || (fv != "uk" && fv != "e"), false, indent_px, str_w(lang, LOTUS_STR_IC_OFF_US));
+            push_row(FlyoutItemId::IcFlagUk, FlyoutItemKind::RadioOption, sub_row_h, true,
+                     fv == "uk", false, indent_px, str_w(lang, LOTUS_STR_IC_OFF_UK));
+            push_row(FlyoutItemId::IcFlagE, FlyoutItemKind::RadioOption, sub_row_h, true,
+                     fv == "e", false, indent_px, str_w(lang, LOTUS_STR_IC_OFF_E));
+        }
     }
 
     push_sep();
@@ -883,11 +891,14 @@ bool TrayFlyoutWindow::create(HINSTANCE hinstance, HWND owner_hwnd) {
 }
 
 void TrayFlyoutWindow::destroy() {
+    a11y_slot_.detach();
     if (hwnd_) {
         HWND w = hwnd_;
         hwnd_ = nullptr;
         DestroyWindow(w);
     }
+    backbuffer_.release();
+    font_cache_.release();
     destroy_flyout_app_icons(app_icon_big_, app_icon_small_);
 }
 
@@ -940,8 +951,12 @@ void TrayFlyoutWindow::show_at(
 }
 
 void TrayFlyoutWindow::dismiss() {
-    if (!hwnd_ || !IsWindowVisible(hwnd_)) return;
+    if (!hwnd_ || !IsWindowVisible(hwnd_)) {
+        backbuffer_.release();
+        return;
+    }
     ShowWindow(hwnd_, SW_HIDE);
+    backbuffer_.release();
     hovered_index_ = -1;
     focused_index_ = -1;
     mouse_tracking_ = false;
@@ -1016,11 +1031,29 @@ void TrayFlyoutWindow::rebuild_layout_and_resize(bool anchor_from_current) {
 void TrayFlyoutWindow::apply_dwm_style() {
     if (!hwnd_) return;
 
-    bool dwm_rounded_ok = false;
-    HMODULE dwmapi = GetModuleHandleW(L"dwmapi.dll");
-    if (!dwmapi) {
-        dwmapi = LoadLibraryW(L"dwmapi.dll");
+    HIGHCONTRASTW hc{};
+    hc.cbSize = sizeof(hc);
+    const bool is_hc = (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) != FALSE) &&
+                       ((hc.dwFlags & HCF_HIGHCONTRASTON) != 0u);
+    const DWORD backdrop = (!is_hc && cfg_.theme.surface_style != LOTUS_SURFACE_SOLID)
+        ? kDwmsbtTransientWindow
+        : kDwmsbtNone;
+    const uint32_t border_rgb = lotus_theme_alpha_blend(tokens_.border_strong_rgba, tokens_.bg_window);
+    const int win_w = layout_.width_px;
+    const int win_h = layout_.height_px;
+
+    if (last_dwm_valid_ &&
+        last_dwm_dark_ == tokens_.is_dark &&
+        last_dwm_hc_ == is_hc &&
+        last_dwm_backdrop_ == backdrop &&
+        last_dwm_border_rgb_ == border_rgb &&
+        last_dwm_w_ == win_w &&
+        last_dwm_h_ == win_h) {
+        return;
     }
+
+    bool dwm_rounded_ok = false;
+    HMODULE dwmapi = load_system32_dll_flyout(L"dwmapi.dll");
     if (dwmapi) {
         using DwmSetAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
         auto fn = reinterpret_cast<DwmSetAttrFn>(
@@ -1036,21 +1069,18 @@ void TrayFlyoutWindow::apply_dwm_style() {
             if (SUCCEEDED(fn(hwnd_, kDwmwaWindowCornerPreference, &corner, sizeof(corner)))) {
                 dwm_rounded_ok = true;
             }
+            dwm_rounded_ok_ = dwm_rounded_ok;
 
-            uint32_t border_rgb = lotus_theme_alpha_blend(tokens_.border_strong_rgba, tokens_.bg_window);
-            COLORREF border_cref = lotus_theme_to_colorref(border_rgb);
+            COLORREF border_cref = is_hc ? 0xFFFFFFFFu : lotus_theme_to_colorref(border_rgb);
             fn(hwnd_, kDwmwaBorderColor, &border_cref, sizeof(border_cref));
-
-            DWORD backdrop = (cfg_.theme.surface_style == LOTUS_SURFACE_SOLID)
-                ? kDwmsbtNone
-                : kDwmsbtTransientWindow;
             fn(hwnd_, kDwmwaSystemBackdropType, &backdrop, sizeof(backdrop));
         }
     }
 
-    if (!dwm_rounded_ok && layout_.width_px > 0 && layout_.height_px > 0) {
+    if (!dwm_rounded_ok && win_w > 0 && win_h > 0) {
+        dwm_rounded_ok_ = false;
         int r = scale_dip(12, dpi_);
-        HRGN rgn = CreateRoundRectRgn(0, 0, layout_.width_px + 1, layout_.height_px + 1, r * 2, r * 2);
+        HRGN rgn = CreateRoundRectRgn(0, 0, win_w + 1, win_h + 1, r * 2, r * 2);
         if (rgn) {
             if (SetWindowRgn(hwnd_, rgn, TRUE) == 0) {
                 DeleteObject(rgn);
@@ -1059,9 +1089,17 @@ void TrayFlyoutWindow::apply_dwm_style() {
     } else if (dwm_rounded_ok) {
         SetWindowRgn(hwnd_, nullptr, FALSE);
     }
+
+    last_dwm_valid_ = true;
+    last_dwm_dark_ = tokens_.is_dark;
+    last_dwm_hc_ = is_hc;
+    last_dwm_backdrop_ = backdrop;
+    last_dwm_border_rgb_ = border_rgb;
+    last_dwm_w_ = win_w;
+    last_dwm_h_ = win_h;
 }
 
-void TrayFlyoutWindow::paint(HDC target_dc) {
+void TrayFlyoutWindow::paint(HDC target_dc, const RECT* dirty_rect) {
     if (!hwnd_ || !target_dc) return;
 
     RECT rc{};
@@ -1070,14 +1108,10 @@ void TrayFlyoutWindow::paint(HDC target_dc) {
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    HDC mem_dc = CreateCompatibleDC(target_dc);
+    HDC mem_dc = backbuffer_.begin_paint(target_dc, w, h);
     if (!mem_dc) return;
-    HBITMAP mem_bmp = CreateCompatibleBitmap(target_dc, w, h);
-    if (!mem_bmp) {
-        DeleteDC(mem_dc);
-        return;
-    }
-    HGDIOBJ old_bmp = SelectObject(mem_dc, mem_bmp);
+    font_cache_.ensure(dpi_);
+    const bool need_full = backbuffer_.consume_needs_full_clear();
 
     {
         Gdiplus::Graphics g(mem_dc);
@@ -1089,18 +1123,25 @@ void TrayFlyoutWindow::paint(HDC target_dc) {
         Gdiplus::SolidBrush win_brush(to_gdip(tokens_.bg_surface));
         g.FillRectangle(&win_brush, 0, 0, w, h);
 
-        // Subtle 1px outer border
+        // Subtle 1px outer border (rounded path on Win10 software fallback, square edge-flush on Win11 DWM)
         uint32_t border_rgb = lotus_theme_alpha_blend(tokens_.border_strong_rgba, tokens_.bg_surface);
         Gdiplus::Pen border_pen(to_gdip(border_rgb), 1.0f);
-        g.DrawRectangle(&border_pen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+        if (!dwm_rounded_ok_) {
+            Gdiplus::GraphicsPath bpath;
+            add_rounded_rect_path(
+                bpath, 0.5f, 0.5f,
+                static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f,
+                static_cast<float>(scale_dip(12, dpi_))
+            );
+            g.DrawPath(&border_pen, &bpath);
+        } else {
+            g.DrawRectangle(&border_pen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+        }
 
-        Gdiplus::FontFamily font_family(L"Segoe UI");
-        const float px_regular = static_cast<float>(scale_dip(12, dpi_));
-        const float px_small = static_cast<float>(scale_dip(11, dpi_));
-        Gdiplus::Font font_regular(&font_family, px_regular, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_bold(&font_family, px_regular, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_small(&font_family, px_small, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_caption(&font_family, px_small, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font& font_regular = font_cache_.reg();
+        const Gdiplus::Font& font_bold = font_cache_.bold();
+        const Gdiplus::Font& font_small = font_cache_.sm_b();
+        const Gdiplus::Font& font_caption = font_cache_.sm_b();
 
         Gdiplus::StringFormat fmt_left;
         fmt_left.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -1338,10 +1379,7 @@ void TrayFlyoutWindow::paint(HDC target_dc) {
         }
     }
 
-    BitBlt(target_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-    SelectObject(mem_dc, old_bmp);
-    DeleteObject(mem_bmp);
-    DeleteDC(mem_dc);
+    backbuffer_.blit(target_dc, w, h, need_full ? nullptr : dirty_rect);
 }
 
 void TrayFlyoutWindow::activate_index(int index) {
@@ -1351,6 +1389,16 @@ void TrayFlyoutWindow::activate_index(int index) {
 
     FlyoutActionResult res = apply_flyout_item_action(id, cfg_, expanded_submenu_);
     if (!res.handled) return;
+
+    if (hwnd_ && !res.should_dismiss) {
+        LONG child_id = 0;
+        for (int k = 0; k <= index; ++k) {
+            if (layout_.items[static_cast<size_t>(k)].interactive) ++child_id;
+        }
+        if (child_id > 0) {
+            NotifyWinEvent(EVENT_OBJECT_STATECHANGE, hwnd_, OBJID_CLIENT, child_id);
+        }
+    }
 
     if (res.should_dismiss) {
         dismiss();
@@ -1383,6 +1431,13 @@ void TrayFlyoutWindow::move_focus(int delta) {
         }
         if (layout_.items[static_cast<size_t>(idx)].interactive) {
             focused_index_ = idx;
+            LONG child_id = 0;
+            for (int k = 0; k <= idx; ++k) {
+                if (layout_.items[static_cast<size_t>(k)].interactive) ++child_id;
+            }
+            if (child_id > 0) {
+                NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, child_id);
+            }
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
@@ -1411,16 +1466,69 @@ LRESULT TrayFlyoutWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_ERASEBKGND:
             return 1;
 
+        case WM_GETOBJECT:
+            return a11y_slot_.handle_wm_getobject(hwnd_, wParam, lParam, [this]() {
+                if (layout_.items.empty()) {
+                    layout_ = compute_flyout_layout(cfg_, expanded_submenu_, dpi_);
+                }
+                AccessibleWindowHost host;
+                LotusLang lang = lotus_lang_from_str(cfg_.ui_lang.c_str());
+                host.window_name = str_w(lang, LOTUS_STR_APP_NAME);
+                std::vector<FlyoutItemId> item_ids;
+                for (size_t i = 0; i < layout_.items.size(); ++i) {
+                    const auto& it = layout_.items[i];
+                    if (!it.interactive) continue;
+                    AccessibleItemInfo ai;
+                    ai.client_rect = it.rect;
+                    ai.name = it.label;
+                    switch (it.kind) {
+                        case FlyoutItemKind::StatusHeader:
+                        case FlyoutItemKind::CheckOption:
+                            ai.role = ROLE_SYSTEM_CHECKBUTTON;
+                            if (it.checked) ai.state |= STATE_SYSTEM_CHECKED;
+                            break;
+                        case FlyoutItemKind::SegmentedRadio:
+                        case FlyoutItemKind::RadioOption:
+                            ai.role = ROLE_SYSTEM_RADIOBUTTON;
+                            if (it.checked) ai.state |= STATE_SYSTEM_CHECKED;
+                            break;
+                        case FlyoutItemKind::SubmenuHeader:
+                            ai.role = ROLE_SYSTEM_MENUITEM;
+                            break;
+                        default:
+                            ai.role = ROLE_SYSTEM_PUSHBUTTON;
+                            break;
+                    }
+                    if (static_cast<int>(i) == focused_index_) {
+                        host.focused_child_index = static_cast<int>(host.items.size());
+                    }
+                    item_ids.push_back(it.id);
+                    host.items.push_back(std::move(ai));
+                }
+                host.on_do_default_action = [this, item_ids](int child_idx) {
+                    if (!hwnd_ || !IsWindow(hwnd_) || !IsWindowVisible(hwnd_)) return;
+                    if (child_idx < 0 || static_cast<size_t>(child_idx) >= item_ids.size()) return;
+                    const FlyoutItemId target_id = item_ids[static_cast<size_t>(child_idx)];
+                    for (size_t i = 0; i < layout_.items.size(); ++i) {
+                        if (layout_.items[i].id == target_id && layout_.items[i].interactive) {
+                            activate_index(static_cast<int>(i));
+                            break;
+                        }
+                    }
+                };
+                return host;
+            });
+
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC dc = BeginPaint(hwnd_, &ps);
-            paint(dc);
+            paint(dc, &ps.rcPaint);
             EndPaint(hwnd_, &ps);
             return 0;
         }
 
         case WM_PRINTCLIENT:
-            paint(reinterpret_cast<HDC>(wParam));
+            paint(reinterpret_cast<HDC>(wParam), nullptr);
             return 0;
 
         case WM_MOUSEMOVE: {
@@ -1436,8 +1544,11 @@ LRESULT TrayFlyoutWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam)
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_flyout(layout_, pt);
             if (idx != hovered_index_) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_index_ >= 0 && hovered_index_ < n) ? &layout_.items[static_cast<size_t>(hovered_index_)].rect : nullptr;
+                const RECT* new_r = (idx >= 0 && idx < n) ? &layout_.items[static_cast<size_t>(idx)].rect : nullptr;
                 hovered_index_ = idx;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, new_r);
             }
             return 0;
         }
@@ -1445,15 +1556,40 @@ LRESULT TrayFlyoutWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_MOUSELEAVE:
             mouse_tracking_ = false;
             if (hovered_index_ != -1) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_index_ >= 0 && hovered_index_ < n) ? &layout_.items[static_cast<size_t>(hovered_index_)].rect : nullptr;
                 hovered_index_ = -1;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, nullptr);
             }
             return 0;
 
+        case WM_LBUTTONDOWN: {
+            POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            pressed_index_ = hit_test_flyout(layout_, pt);
+            has_press_down_ = true;
+            if (pressed_index_ >= 0 && IsWindowVisible(hwnd_)) {
+                SetCapture(hwnd_);
+            }
+            return 0;
+        }
+
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            pressed_index_ = -1;
+            has_press_down_ = false;
+            return 0;
+
         case WM_LBUTTONUP: {
+            if (GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
+            bool had_down = has_press_down_;
+            int expected = pressed_index_;
+            has_press_down_ = false;
+            pressed_index_ = -1;
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_flyout(layout_, pt);
-            if (idx >= 0) {
+            if (idx >= 0 && (!had_down || idx == expected)) {
                 focused_index_ = idx;
                 activate_index(idx);
             }
@@ -1464,6 +1600,9 @@ LRESULT TrayFlyoutWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam)
             switch (wParam) {
                 case VK_ESCAPE:
                     dismiss();
+                    return 0;
+                case VK_TAB:
+                    move_focus(((GetKeyState(VK_SHIFT) & 0x8000) != 0) ? -1 : 1);
                     return 0;
                 case VK_DOWN:
                     move_focus(1);
@@ -1501,6 +1640,26 @@ LRESULT TrayFlyoutWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam)
             break;
         }
 
+        case WM_CHAR:
+            if (wParam == VK_TAB || wParam == VK_ESCAPE || wParam == VK_RETURN) {
+                return 0;
+            }
+            break;
+
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
+        case WM_SETTINGCHANGE:
+            if (msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE || is_system_theme_change_msg(msg, lParam) ||
+                (lParam != 0 && _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"Accessibility") == 0)) {
+                lotus_theme_invalidate_win_os_cache();
+                lotus_theme_resolve_from_config(&cfg_.theme, true, &tokens_);
+                last_dwm_valid_ = false;
+                apply_dwm_style();
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            break;
+
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE && !suppressing_deactivate_) {
                 if (GetTickCount64() - last_open_tick_ > 80) {
@@ -1514,6 +1673,10 @@ LRESULT TrayFlyoutWindow::handle_message(UINT msg, WPARAM wParam, LPARAM lParam)
             return 0;
 
         case WM_DESTROY:
+            a11y_slot_.detach();
+            backbuffer_.release();
+            font_cache_.release();
+            last_dwm_valid_ = false;
             hwnd_ = nullptr;
             return 0;
 
@@ -1584,6 +1747,11 @@ void TrayController::update_shell_icon(bool add_if_missing) {
         return;
     }
 
+    std::wstring tip = format_tray_tooltip(cfg_);
+    if (icon_installed_ && current_hicon_ == last_nid_hicon_ && tip == last_nid_tip_) {
+        return;
+    }
+
     NOTIFYICONDATAW nid{};
     nid.cbSize = sizeof(nid);
     nid.hWnd = host_hwnd_;
@@ -1592,7 +1760,6 @@ void TrayController::update_shell_icon(bool add_if_missing) {
     nid.uCallbackMessage = kWmAppTrayCallback;
     nid.hIcon = current_hicon_;
 
-    std::wstring tip = format_tray_tooltip(cfg_);
     std::wcsncpy(nid.szTip, tip.c_str(), ARRAYSIZE(nid.szTip) - 1);
     nid.szTip[ARRAYSIZE(nid.szTip) - 1] = L'\0';
 
@@ -1603,10 +1770,16 @@ void TrayController::update_shell_icon(bool add_if_missing) {
     } else if (add_if_missing) {
         icon_installed_ = (Shell_NotifyIconW(NIM_ADD, &nid) != FALSE);
     }
+    if (icon_installed_) {
+        last_nid_hicon_ = current_hicon_;
+        last_nid_tip_ = tip;
+    }
 }
 
 bool TrayController::reinstall_tray_icon() {
     icon_installed_ = false;
+    last_nid_hicon_ = nullptr;
+    last_nid_tip_.clear();
     update_shell_icon(true);
     return icon_installed_;
 }
@@ -1614,6 +1787,8 @@ bool TrayController::reinstall_tray_icon() {
 void TrayController::remove_tray_icon() {
     if (!icon_installed_ || !host_hwnd_) {
         icon_installed_ = false;
+        last_nid_hicon_ = nullptr;
+        last_nid_tip_.clear();
         return;
     }
     NOTIFYICONDATAW nid{};
@@ -1736,8 +1911,7 @@ void TrayController::handle_flyout_action(const FlyoutActionResult& res, const W
 
         if (res.toggled_enabled && callbacks_.on_toggle_enabled) {
             callbacks_.on_toggle_enabled(cfg_.enabled);
-        }
-        if (callbacks_.on_config_changed) {
+        } else if (callbacks_.on_config_changed) {
             callbacks_.on_config_changed(cfg_);
         }
     }
@@ -1828,12 +2002,15 @@ bool TrayController::handle_host_message(UINT msg, WPARAM wParam, LPARAM lParam,
         return true;
     }
 
-    if (msg == WM_SETTINGCHANGE) {
-        if (lotus_theme_is_immersive_color_change(msg, lParam) ||
-            (lParam != 0 && std::wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"WindowsThemeElement") == 0)) {
+    if (msg == WM_THEMECHANGED || msg == WM_SETTINGCHANGE) {
+        if (msg == WM_THEMECHANGED ||
+            lotus_theme_is_immersive_color_change(msg, lParam) ||
+            (lParam != 0 && std::wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"WindowsThemeElement") == 0) ||
+            (lParam != 0 && _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"Accessibility") == 0)) {
+            lotus_theme_invalidate_win_os_cache();
             refresh_theme();
         }
-        return false; // Let host also handle WM_SETTINGCHANGE for its own app tokens
+        return false; // Let host also handle WM_SETTINGCHANGE / WM_THEMECHANGED for its own app tokens
     }
 
     if (msg == WM_DPICHANGED) {

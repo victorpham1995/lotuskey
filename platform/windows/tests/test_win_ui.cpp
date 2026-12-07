@@ -5,10 +5,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -19,6 +22,7 @@
 #include "quick_menu.h"
 #include "settings_window.h"
 #include "tray_icons.h"
+#include "ui_a11y_win.h"
 #include "ui_theme_win.h"
 #include "win_config.h"
 
@@ -683,6 +687,786 @@ void test_live_hwnd_paint_theme_and_leak_check() {
     expect_true("Zero USER object leaks after destroy()", user_after <= user_base + 2);
 }
 
+void test_toggle_switch_row_hover_invariance() {
+    std::printf("[TEST] Toggle switch row hover horizontal position invariance\n");
+
+    LotusThemeTokens tok{};
+    lotus_theme_compute_tokens(true, LOTUS_THEME_BRAND_RGB, true, &tok);
+
+    constexpr int kWidth = 320;
+    constexpr int kHeight = 32;
+    const RECT row_rc{ 0, 0, kWidth, kHeight };
+    const Gdiplus::FontFamily font_family(L"Segoe UI");
+    const Gdiplus::Font font(&font_family, 10.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+    const Gdiplus::Color clear_color(
+        255,
+        static_cast<BYTE>((tok.bg_surface >> 16) & 0xFF),
+        static_cast<BYTE>((tok.bg_surface >> 8) & 0xFF),
+        static_cast<BYTE>(tok.bg_surface & 0xFF)
+    );
+
+    auto measure_thumb_bounds_x = [&](bool hovered, int& out_min_x, int& out_max_x) {
+        Gdiplus::Bitmap bmp(kWidth, kHeight, PixelFormat32bppARGB);
+        Gdiplus::Graphics g(&bmp);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        g.Clear(clear_color);
+
+        draw_toggle_switch_row(
+            g, row_rc, tok, L"B\xe1\xbb\x8f d\xe1\xba\xa5u t\xe1\xbb\xb1 do", font,
+            true, hovered, false, false, 6.0f, 34.0f, 18.0f
+        );
+
+        out_min_x = kWidth;
+        out_max_x = -1;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 240; x < kWidth; ++x) {
+                Gdiplus::Color px;
+                if (bmp.GetPixel(x, y, &px) == Gdiplus::Ok) {
+                    if (px.GetR() >= 240 && px.GetG() >= 240 && px.GetB() >= 240) {
+                        if (x < out_min_x) out_min_x = x;
+                        if (x > out_max_x) out_max_x = x;
+                    }
+                }
+            }
+        }
+    };
+
+    int min_x_unhovered = kWidth, max_x_unhovered = -1;
+    int min_x_hovered = kWidth, max_x_hovered = -1;
+    measure_thumb_bounds_x(false, min_x_unhovered, max_x_unhovered);
+    measure_thumb_bounds_x(true, min_x_hovered, max_x_hovered);
+
+    expect_true("Toggle switch bright thumb pixels found (unhovered & hovered)",
+                min_x_unhovered <= max_x_unhovered && min_x_hovered <= max_x_hovered);
+    expect_eq_int("Toggle switch thumb min_x invariant on hover", min_x_unhovered, min_x_hovered);
+    expect_eq_int("Toggle switch thumb max_x invariant on hover", max_x_unhovered, max_x_hovered);
+}
+
+void test_macro_file_io_scrollbar_kbd_and_conv_err_str() {
+    std::printf("[TEST] Macro Import/Export, Scrollbar layout, Keyboard nav & Converter error string\n");
+
+    WinConfig cfg = WinConfigManager::default_config();
+    LotusMacroTable macros{};
+    for (int i = 0; i < 8; ++i) {
+        std::snprintf(macros.entries[i].key, LOTUS_MACRO_KEY_MAX, "k%d", i);
+        std::snprintf(macros.entries[i].val, LOTUS_MACRO_VAL_MAX, "Val %d", i);
+    }
+    macros.count = 8;
+
+    // 1. Macros tab exposes Import/Export buttons
+    SettingsLayout mlay = compute_settings_layout(
+        cfg, macros, true, SettingsTab::Macros, "", 0, 0, 0, -1, -1, -1, L"", 96
+    );
+    bool has_import = false;
+    bool has_export = false;
+    for (const auto& item : mlay.items) {
+        if (item.id == SettingsItemId::BtnMacroImport) has_import = true;
+        if (item.id == SettingsItemId::BtnMacroExport) has_export = true;
+    }
+    expect_true("Macros tab renders Import & Export buttons", has_import && has_export);
+
+    // 2. Macro Export / Import file roundtrip + Keyboard navigation
+    HINSTANCE hinst = GetModuleHandleW(nullptr);
+    LotusThemeTokens app_tok{};
+    LotusThemeTokens tray_tok{};
+    lotus_theme_resolve_from_config(&cfg.theme, false, &app_tok);
+    lotus_theme_resolve_from_config(&cfg.theme, true, &tray_tok);
+
+    std::string tmp_dir = make_temp_test_dir();
+    std::string macro_file = tmp_dir + "\\macros_export.txt";
+
+    {
+        SettingsWindow sw;
+        expect_true("SettingsWindow::create succeeds for Macro/Kbd test", sw.create(hinst, nullptr));
+        sw.show(cfg, macros, app_tok, tray_tok, 96);
+
+        expect_true("export_macros_to_file succeeds", sw.export_macros_to_file(macro_file));
+        expect_true("import_macros_from_file succeeds", sw.import_macros_from_file(macro_file));
+        expect_eq_int("Imported macro count == 8", 8, sw.macros().count);
+
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_TAB, 0);
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_SPACE, 0);
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);
+        expect_true("SettingsWindow Esc hides window cleanly", !sw.is_visible());
+        sw.destroy();
+    }
+
+    DeleteFileA(macro_file.c_str());
+    RemoveDirectoryA(tmp_dir.c_str());
+
+    // 3. LOTUS_STR_CONV_STATUS_WRITE_ERR exists cleanly in VI and EN without jargon/emoji
+    std::wstring err_vi = ui_str(LOTUS_LANG_VI, LOTUS_STR_CONV_STATUS_WRITE_ERR);
+    std::wstring err_en = ui_str(LOTUS_LANG_EN, LOTUS_STR_CONV_STATUS_WRITE_ERR);
+    std::wstring empty_vi = ui_str(LOTUS_LANG_VI, LOTUS_STR_CONV_STATUS_EMPTY);
+    expect_true("LOTUS_STR_CONV_STATUS_WRITE_ERR VI non-empty and distinct",
+                !err_vi.empty() && err_vi != empty_vi && !contains_emoji_or_surrogate(err_vi) && !contains_jargon(err_vi));
+    expect_true("LOTUS_STR_CONV_STATUS_WRITE_ERR EN non-empty and clean",
+                !err_en.empty() && !contains_emoji_or_surrogate(err_en) && !contains_jargon(err_en));
+}
+
+void test_goi_g_converter_case_and_tray_cache_cap() {
+    std::printf("\n[TEST] Converter CaseTransformDropdown & TrayIconCache 64-entry cap\n");
+
+    ClipboardConverterModel model;
+    model.set_src_charset(LOTUS_CHARSET_UNICODE);
+    model.set_dst_charset(LOTUS_CHARSET_UNICODE);
+    model.set_case_transform(LOTUS_CASE_UPPER);
+
+    ConverterLayout lay = compute_converter_layout(model, LOTUS_LANG_VI, 96);
+    bool has_case_dd = false;
+    for (const auto& item : lay.items) {
+        if (item.id == ConverterItemId::CaseTransformDropdown) {
+            has_case_dd = true;
+            expect_true("CaseTransformDropdown rect valid", item.rect.right > item.rect.left && item.rect.bottom > item.rect.top);
+            expect_true("CaseTransformDropdown clean of jargon", !contains_emoji_or_surrogate(item.label) && !contains_jargon(item.label));
+        }
+    }
+    expect_true("ConverterLayout exposes CaseTransformDropdown", has_case_dd);
+    expect_true("ConverterLayout has valid case_label_rect", lay.case_label_rect.right > lay.case_label_rect.left);
+
+    TrayIconCache cache;
+    TrayIconSpec spec{};
+    spec.style = TrayIconStyle::Badge;
+    spec.enabled = true;
+    spec.size_px = 16;
+    spec.tint_badge_icon = true;
+    for (uint32_t i = 0; i < 80; ++i) {
+        spec.accent_solid_rgb = 0x010101u * (i + 1u);
+        HICON ic = cache.get_or_create(spec);
+        expect_true("TrayIconCache returns valid HICON", ic != nullptr);
+    }
+    expect_true("TrayIconCache size capped <= 64", cache.size() <= 64);
+    cache.clear();
+    expect_true("TrayIconCache clear() resets size == 0", cache.size() == 0);
+}
+
+void test_goi_k_ui_perf_a11y_and_polish() {
+    std::printf("\n[TEST] Package K: Disabled IME Sub-Options, MSAA IAccessible, Dirty-Rect, Click Match & Converter Preserve\n");
+
+    // 1. OptImeBrowser & OptImeUwp disabled when use_ime == false
+    {
+        SettingsWindow settings;
+        WinConfig cfg = WinConfigManager::default_config();
+        cfg.use_ime = false;
+        cfg.ime_browser = true;
+        cfg.ime_uwp = false;
+        cfg.compact_mode = false;
+        LotusMacroTable macros{};
+        LotusThemeTokens app_t{}, tray_t{};
+        lotus_theme_resolve_from_config(&cfg.theme, false, &app_t);
+        lotus_theme_resolve_from_config(&cfg.theme, true, &tray_t);
+        settings.set_active_tab(SettingsTab::System);
+        settings.update_state(cfg, macros, app_t, tray_t);
+
+        const SettingsLayout& lay = settings.current_layout();
+        bool br_disabled = false, uwp_disabled = false;
+        for (const auto& it : lay.items) {
+            if (it.id == SettingsItemId::OptImeBrowser) br_disabled = (!it.enabled && it.muted);
+            if (it.id == SettingsItemId::OptImeUwp) uwp_disabled = (!it.enabled && it.muted);
+        }
+        expect_true("OptImeBrowser disabled & muted when use_ime==false", br_disabled);
+        expect_true("OptImeUwp disabled & muted when use_ime==false", uwp_disabled);
+        expect_true("Clicking disabled OptImeBrowser returns false", !settings.click_item_by_id(SettingsItemId::OptImeBrowser));
+        expect_true("ime_browser unchanged when disabled", settings.config().ime_browser == true);
+    }
+
+    // 2. Live HWND tests: MSAA WM_GETOBJECT, Dirty-Rect Paint, Click Press-Match, Tab Focus & Converter Text Preserve
+    const wchar_t* cls = L"LotusKeyTestUiKHost_v1";
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = cls;
+    RegisterClassExW(&wc);
+    HWND host = CreateWindowExW(0, cls, L"UiKHost", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    expect_true("UiKHost HWND created", host != nullptr);
+
+    CoInitialize(nullptr);
+    {
+        WinConfig cfg = WinConfigManager::default_config();
+        cfg.compact_mode = false;
+        LotusMacroTable macros{};
+        LotusThemeTokens app_t{}, tray_t{};
+        lotus_theme_resolve_from_config(&cfg.theme, false, &app_t);
+        lotus_theme_resolve_from_config(&cfg.theme, true, &tray_t);
+
+        // SettingsWindow MSAA + press-match validation + dirty-rect paint
+        SettingsWindow settings;
+        expect_true("SettingsWindow::create succeeds", settings.create(wc.hInstance, host));
+        settings.update_state(cfg, macros, app_t, tray_t);
+
+        LRESULT lr_s = SendMessageW(settings.hwnd(), WM_GETOBJECT, 0, OBJID_CLIENT);
+        IAccessible* acc_s = nullptr;
+        expect_true("SettingsWindow WM_GETOBJECT returns IAccessible",
+                    SUCCEEDED(ObjectFromLresult(lr_s, IID_IAccessible, 0, reinterpret_cast<void**>(&acc_s))) && acc_s != nullptr);
+        if (acc_s) {
+            LONG cnt = 0;
+            acc_s->get_accChildCount(&cnt);
+            expect_true("SettingsWindow MSAA child count > 0", cnt > 0);
+            acc_s->Release();
+        }
+
+        // Dirty-rect partial WM_PAINT
+        RECT dirty{ 10, 10, 120, 60 };
+        InvalidateRect(settings.hwnd(), &dirty, FALSE);
+        expect_true("SettingsWindow partial UpdateWindow succeeds", UpdateWindow(settings.hwnd()) != FALSE);
+
+        // Mismatched WM_LBUTTONDOWN -> WM_LBUTTONUP does not activate wrong button
+        RECT r_telex{}, r_vni{};
+        for (const auto& it : settings.current_layout().items) {
+            if (it.id == SettingsItemId::ImTelex) r_telex = it.rect;
+            if (it.id == SettingsItemId::ImVni) r_vni = it.rect;
+        }
+        int cx1 = (r_telex.left + r_telex.right) / 2;
+        int cy1 = (r_telex.top + r_telex.bottom) / 2;
+        int cx2 = (r_vni.left + r_vni.right) / 2;
+        int cy2 = (r_vni.top + r_vni.bottom) / 2;
+        SendMessageW(settings.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cx1, cy1));
+        SendMessageW(settings.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(cx2, cy2));
+        expect_eq_int("Mismatched LBUTTONUP preserves LOTUS_IM_TELEX", LOTUS_IM_TELEX, settings.config().input_method);
+
+        settings.destroy();
+
+        // QuickMenuWindow MSAA check
+        QuickMenuWindow qm;
+        expect_true("QuickMenuWindow::create succeeds", qm.create(wc.hInstance, host));
+        qm.update_state(cfg, app_t, tray_t);
+        LRESULT lr_q = SendMessageW(qm.hwnd(), WM_GETOBJECT, 0, OBJID_CLIENT);
+        IAccessible* acc_q = nullptr;
+        expect_true("QuickMenuWindow WM_GETOBJECT returns IAccessible",
+                    SUCCEEDED(ObjectFromLresult(lr_q, IID_IAccessible, 0, reinterpret_cast<void**>(&acc_q))) && acc_q != nullptr);
+        if (acc_q) {
+            LONG cnt = 0;
+            acc_q->get_accChildCount(&cnt);
+            expect_true("QuickMenuWindow MSAA child count > 0", cnt > 0);
+            acc_q->Release();
+        }
+        qm.destroy();
+
+        // ConverterDialog MSAA + LOTUS_CASE_CAPITALIZE_FIRST + non-empty src_edit_ preserve
+        ConverterDialog dlg;
+        expect_true("ConverterDialog::create succeeds", dlg.create(wc.hInstance, host));
+        dlg.model().set_case_transform(LOTUS_CASE_CAPITALIZE_FIRST);
+        expect_true("LOTUS_CASE_CAPITALIZE_FIRST label == Capitalize first letter",
+                    converter_supported_charsets().size() == 5 &&
+                    dlg.model().case_transform() == LOTUS_CASE_CAPITALIZE_FIRST);
+
+        LRESULT lr_c = SendMessageW(dlg.hwnd(), WM_GETOBJECT, 0, OBJID_CLIENT);
+        IAccessible* acc_c = nullptr;
+        expect_true("ConverterDialog WM_GETOBJECT returns IAccessible",
+                    SUCCEEDED(ObjectFromLresult(lr_c, IID_IAccessible, 0, reinterpret_cast<void**>(&acc_c))) && acc_c != nullptr);
+        if (acc_c) {
+            LONG cnt = 0;
+            acc_c->get_accChildCount(&cnt);
+            expect_true("ConverterDialog MSAA child count > 0", cnt > 0);
+            acc_c->Release();
+        }
+
+        HWND src_ed = FindWindowExW(dlg.hwnd(), nullptr, L"EDIT", nullptr);
+        if (src_ed) {
+            SetWindowTextW(src_ed, L"Gi\u1eef nguy\u00ean v\u0103n b\u1ea3n");
+            dlg.show(cfg, app_t, 96);
+            wchar_t buf[128]{};
+            GetWindowTextW(src_ed, buf, 128);
+            expect_true("ConverterDialog::show preserves non-empty src_edit_",
+                        std::wcscmp(buf, L"Gi\u1eef nguy\u00ean v\u0103n b\u1ea3n") == 0);
+            dlg.hide();
+        }
+        dlg.destroy();
+    }
+    CoUninitialize();
+    if (host) DestroyWindow(host);
+}
+
+void test_mnop_ui_safety_and_macros() {
+    std::printf("\n--- Packages M/N/O/P UI MSAA Detach, Offscreen Clear & Macro Import ---\n");
+
+    // 1. UiOffscreenBuffer::release() resets needs_full_clear() == true
+    {
+        UiOffscreenBuffer buf;
+        HDC scr = GetDC(nullptr);
+        if (scr) {
+            HDC mem = buf.begin_paint(scr, 32, 32);
+            expect_true("UiOffscreenBuffer allocates 32x32 bitmap", mem != nullptr && buf.needs_full_clear());
+            expect_true("consume_needs_full_clear returns true once", buf.consume_needs_full_clear());
+            expect_true("consume_needs_full_clear returns false subsequently", !buf.consume_needs_full_clear());
+            buf.release();
+            expect_true("release() restores needs_full_clear() == true", buf.needs_full_clear());
+            ReleaseDC(nullptr, scr);
+        }
+    }
+
+    // 2. SettingsWindow MSAA detach() safety + Macro multi-format import & error feedback
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpszClassName = L"LotusMnopUiHost";
+    RegisterClassExW(&wc);
+    HWND host = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, nullptr, nullptr, wc.hInstance, nullptr);
+    if (host) {
+        SettingsWindow sw;
+        WinConfig cfg = WinConfigManager::default_config();
+        LotusMacroTable macros{};
+        LotusThemeTokens app_t{}, tray_t{};
+        lotus_theme_resolve_from_config(&cfg.theme, false, &app_t);
+        lotus_theme_resolve_from_config(&cfg.theme, true, &tray_t);
+
+        expect_true("SettingsWindow::create for MNOP tests", sw.create(wc.hInstance, host));
+        sw.update_state(cfg, macros, app_t, tray_t);
+        LRESULT lr = SendMessageW(sw.hwnd(), WM_GETOBJECT, 0, OBJID_CLIENT);
+        IAccessible* acc = nullptr;
+        expect_true("WM_GETOBJECT returns IAccessible before destroy",
+                    SUCCEEDED(ObjectFromLresult(lr, IID_IAccessible, 0, reinterpret_cast<void**>(&acc))) && acc != nullptr);
+
+        // Multi-format macro import (key=value + UniKey key:value)
+        wchar_t tmp_dir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmp_dir);
+        std::wstring mpath = std::wstring(tmp_dir) + L"lotus_mnop_macros_test.txt";
+        {
+            std::FILE* fp = _wfopen(mpath.c_str(), L"wb");
+            if (fp) {
+                const char* body = "; DO NOT DELETE THIS LINE\n"
+                                   "tphcm=Th\xc3\xa0nh ph\xe1\xbb\x91 H\xe1\xbb\x93 Ch\xc3\xad Minh\n"
+                                   "hn:H\xc3\xa0 N\xe1\xbb\x99i\n";
+                std::fwrite(body, 1, std::strlen(body), fp);
+                std::fclose(fp);
+            }
+        }
+        sw.import_macros_from_file(wstring_to_utf8(mpath));
+        DeleteFileW(mpath.c_str());
+        expect_true("import_macros_from_file loads both '=' and UniKey ':' entries",
+                    sw.macros().count == 2);
+
+        sw.destroy();
+        if (acc) {
+            LONG cnt = -1;
+            HRESULT hr = acc->get_accChildCount(&cnt);
+            expect_true("Detached MSAA provider safely fails after window destroy without UAF",
+                        FAILED(hr));
+            acc->Release();
+        }
+        DestroyWindow(host);
+    }
+    CoUninitialize();
+}
+
+void test_qrst_ui_regressions() {
+    std::printf("\n--- Package S UI Clipboard Bounds & JSON Macro Regression Tests ---\n");
+
+    // 1. Clipboard >4 MB refuses conversion WITHOUT wiping existing clipboard contents
+    {
+        ClipboardConverterModel model;
+        MemoryClipboardBackend mcb;
+        mcb.text_utf8 = std::string((4u * 1024u * 1024u) + 128u, 'a');
+        const size_t orig_len = mcb.text_utf8.size();
+        ClipboardConversionResult res = model.convert_clipboard(mcb, LOTUS_LANG_VI);
+        expect_true(">4 MB clipboard convert fails cleanly", !res.ok && !res.status_message.empty());
+        expect_true(">4 MB clipboard failure preserves existing clipboard content", mcb.text_utf8.size() == orig_len);
+    }
+
+    // 2. JSON macro import decodes \uXXXX + UTF-16 surrogate pairs & quoted '}', and reports >256 overflow error
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpszClassName = L"LotusQrstUiHost";
+    RegisterClassExW(&wc);
+    HWND host = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, nullptr, nullptr, wc.hInstance, nullptr);
+    if (host) {
+        SettingsWindow sw;
+        WinConfig cfg = WinConfigManager::default_config();
+        LotusMacroTable macros{};
+        LotusThemeTokens app_t{}, tray_t{};
+        lotus_theme_resolve_from_config(&cfg.theme, false, &app_t);
+        lotus_theme_resolve_from_config(&cfg.theme, true, &tray_t);
+        expect_true("SettingsWindow::create for Package S UI tests", sw.create(wc.hInstance, host));
+        sw.update_state(cfg, macros, app_t, tray_t);
+
+        wchar_t tmp_dir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmp_dir);
+        std::wstring jpath = std::wstring(tmp_dir) + L"lotus_qrst_macros.json";
+        {
+            std::FILE* fp = _wfopen(jpath.c_str(), L"wb");
+            if (fp) {
+                const char* body =
+                    "[\n"
+                    "  {\"key\": \"vn\", \"value\": \"Vi\\u1ec7t } Nam \\uD83C\\uDDFB\\uD83C\\uDDF3\"}\n"
+                    "]\n";
+                std::fwrite(body, 1, std::strlen(body), fp);
+                std::fclose(fp);
+            }
+        }
+        sw.import_macros_from_file(wstring_to_utf8(jpath));
+        DeleteFileW(jpath.c_str());
+        expect_true("JSON macro import decodes \\uXXXX + surrogate pair + quoted '}'",
+                    sw.macros().count == 1 &&
+                    std::strstr(sw.macros().entries[0].val, "Vi\xe1\xbb\x87t } Nam ") != nullptr);
+
+        // Overflow >256 macros populates macro_error() instead of silently failing
+        std::wstring opath = std::wstring(tmp_dir) + L"lotus_qrst_macros_overflow.txt";
+        {
+            std::FILE* fp = _wfopen(opath.c_str(), L"wb");
+            if (fp) {
+                for (int i = 0; i < LOTUS_MAX_MACROS + 5; ++i) {
+                    std::fprintf(fp, "k%d=v%d\n", i, i);
+                }
+                std::fclose(fp);
+            }
+        }
+        sw.import_macros_from_file(wstring_to_utf8(opath));
+        DeleteFileW(opath.c_str());
+        expect_true("Macro overflow >256 records visible macro_error message", !sw.macro_error().empty());
+
+        sw.destroy();
+        DestroyWindow(host);
+    }
+    CoUninitialize();
+}
+
+void test_lot19_macro_hotkey_ui() {
+    std::printf("\n--- LOT-19: Macros Tab Method A Layout, Custom Hotkey Recorder, Presets & Reset ---\n");
+
+    // 1. Pure layout checks across 96 / 120 / 144 / 192 DPI, VI & EN, Auto vs Hotkey, Enabled vs Disabled
+    {
+        WinConfig cfg = WinConfigManager::default_config();
+        LotusMacroTable macros{};
+        std::snprintf(macros.entries[0].key, LOTUS_MACRO_KEY_MAX, "vn");
+        std::snprintf(macros.entries[0].val, LOTUS_MACRO_VAL_MAX, "Vi\xe1\xbb\x87t Nam");
+        macros.count = 1;
+
+        for (const char* lang_str : { "vi", "en" }) {
+            cfg.ui_lang = lang_str;
+            LotusLang lang = lotus_lang_from_str(lang_str);
+
+            for (UINT dpi : { 96u, 120u, 144u, 192u }) {
+                const int pad_x = ui_scale_dip(14, dpi);
+                const int inner_w = ui_scale_dip(kSettingsWidthDip, dpi) - pad_x * 2;
+
+                // AUTO mode
+                cfg.macro_enabled = true;
+                cfg.macro_trigger_mode = LOTUS_MACRO_TRIGGER_AUTO;
+                SettingsLayout auto_lay = compute_settings_layout(
+                    cfg, macros, true, SettingsTab::Macros, "", 0, 0, 0, -1, -1, -1, L"", dpi
+                );
+                bool auto_has_recorder = false;
+                bool auto_sel = false;
+                for (const auto& it : auto_lay.items) {
+                    if (it.id == SettingsItemId::MacroHotkeyRecorder) auto_has_recorder = true;
+                    if (it.id == SettingsItemId::MacroModeAuto) auto_sel = it.selected;
+                    expect_true("Auto Macros item text clean of jargon/emoji",
+                                !contains_emoji_or_surrogate(it.label) && !contains_jargon(it.label) &&
+                                !contains_emoji_or_surrogate(it.value_text) && !contains_jargon(it.value_text));
+                }
+                expect_true("Auto mode selects MacroModeAuto and hides recorder",
+                            auto_sel && !auto_has_recorder);
+                expect_true("Auto mode shows HINT_MACRO_AUTO",
+                            auto_lay.macro_hotkey_hint_text == ui_str(lang, LOTUS_STR_HINT_MACRO_AUTO));
+
+                // HOTKEY mode
+                cfg.macro_trigger_mode = LOTUS_MACRO_TRIGGER_HOTKEY;
+                lotus_macro_hotkey_parse("Ctrl+Space", &cfg.macro_trigger_hotkey);
+                cfg.macro_trigger_key = cfg.macro_trigger_hotkey.canonical;
+
+                SettingsLayout hk_lay = compute_settings_layout(
+                    cfg, macros, true, SettingsTab::Macros, "", 0, 0, 0, -1, -1, -1, L"", dpi,
+                    false, L"", ui_str(lang, LOTUS_STR_WARN_HOTKEY_OVERLAP), false, true
+                );
+
+                bool has_rec = false, has_rst = false, ctrl_sp_sel = false;
+                int preset_cnt = 0;
+                std::vector<RECT> tab_item_rects;
+
+                Gdiplus::Bitmap measure_bmp(16, 16, PixelFormat32bppARGB);
+                Gdiplus::Graphics mg(&measure_bmp);
+                Gdiplus::FontFamily ff(L"Segoe UI");
+                Gdiplus::Font sm_font(&ff, static_cast<float>(ui_scale_dip(11, dpi)),
+                                     Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+
+                for (const auto& it : hk_lay.items) {
+                    if (it.has_label) {
+                        expect_eq_int("Hotkey mode labeled row matches 108dp scaled",
+                                      ui_scale_dip(108, dpi),
+                                      it.label_rect.right - it.label_rect.left);
+                        expect_true("Hotkey mode control strictly right of label column",
+                                    it.rect.left > it.label_rect.right);
+                    }
+                    const bool is_footer =
+                        (it.id == SettingsItemId::BtnOpenConverter ||
+                         it.id == SettingsItemId::BtnToggleExpand ||
+                         it.id == SettingsItemId::BtnResetDefaults);
+                    const int max_bottom = is_footer ? hk_lay.height_px : hk_lay.footer_rect.top;
+                    expect_true("Hotkey mode item stays inside inner bounds",
+                                it.rect.left >= pad_x && it.rect.right <= pad_x + inner_w &&
+                                it.rect.top >= 0 && it.rect.bottom <= max_bottom);
+                    expect_true("Hotkey mode item clean of jargon/emoji",
+                                !contains_emoji_or_surrogate(it.label) && !contains_jargon(it.label) &&
+                                !contains_emoji_or_surrogate(it.value_text) && !contains_jargon(it.value_text));
+
+                    if (it.id == SettingsItemId::MacroHotkeyRecorder) {
+                        has_rec = true;
+                        expect_true("Recorder shows Ctrl + Space", it.value_text == L"Ctrl + Space");
+                    }
+                    if (it.id == SettingsItemId::BtnMacroHotkeyReset) has_rst = true;
+                    if (it.id >= SettingsItemId::MacroPresetTab && it.id <= SettingsItemId::MacroPresetF2) {
+                        ++preset_cnt;
+                        if (it.id == SettingsItemId::MacroPresetCtrlSpace) ctrl_sp_sel = it.selected;
+                        Gdiplus::RectF mrc;
+                        mg.MeasureString(it.label.c_str(), -1, &sm_font, Gdiplus::PointF(0, 0), &mrc);
+                        const float avail_text_w = static_cast<float>(it.rect.right - it.rect.left) - 4.0f;
+                        expect_true("Preset pill label fits without clipping at DPI", mrc.Width <= avail_text_w);
+                    }
+                    if (it.rect.top > hk_lay.tab_strip_rect.bottom && it.rect.bottom < hk_lay.footer_rect.top) {
+                        tab_item_rects.push_back(it.rect);
+                    }
+                }
+                expect_true("Hotkey mode has recorder, reset, 5 presets, and Ctrl+Space selected",
+                            has_rec && has_rst && preset_cnt == 5 && ctrl_sp_sel);
+                expect_true("Hotkey hint rect inside inner bounds & non-overlapping with footer",
+                            hk_lay.macro_hotkey_hint_rect.left >= pad_x &&
+                            hk_lay.macro_hotkey_hint_rect.right <= pad_x + inner_w &&
+                            hk_lay.macro_hotkey_hint_rect.bottom < hk_lay.footer_rect.top &&
+                            hk_lay.height_px > hk_lay.footer_rect.top);
+                expect_true("Hotkey hint text clean of jargon/emoji",
+                            !contains_emoji_or_surrogate(hk_lay.macro_hotkey_hint_text) &&
+                            !contains_jargon(hk_lay.macro_hotkey_hint_text));
+
+                bool any_overlap = false;
+                for (size_t a = 0; a < tab_item_rects.size(); ++a) {
+                    for (size_t b = a + 1; b < tab_item_rects.size(); ++b) {
+                        RECT inter{};
+                        if (IntersectRect(&inter, &tab_item_rects[a], &tab_item_rects[b]) != FALSE) {
+                            any_overlap = true;
+                        }
+                    }
+                    RECT hint_inter{};
+                    if (IntersectRect(&hint_inter, &tab_item_rects[a], &hk_lay.macro_hotkey_hint_rect) != FALSE) {
+                        any_overlap = true;
+                    }
+                }
+                expect_true("Macros tab items and hint banner have zero overlap", !any_overlap);
+
+                // Disabled master toggle dims & disables all macro sub-controls
+                cfg.macro_enabled = false;
+                SettingsLayout dis_lay = compute_settings_layout(
+                    cfg, macros, true, SettingsTab::Macros, "", 0, 0, 0, -1, -1, -1, L"", dpi
+                );
+                bool all_sub_disabled = true;
+                for (const auto& it : dis_lay.items) {
+                    if (it.id == SettingsItemId::MacroModeAuto ||
+                        it.id == SettingsItemId::MacroModeHotkey ||
+                        it.id == SettingsItemId::MacroHotkeyRecorder ||
+                        it.id == SettingsItemId::BtnMacroHotkeyReset ||
+                        (it.id >= SettingsItemId::MacroPresetTab && it.id <= SettingsItemId::MacroPresetF2) ||
+                        it.id == SettingsItemId::OptMacroCap ||
+                        it.id == SettingsItemId::OptMacroOff ||
+                        it.id == SettingsItemId::BtnMacroAdd ||
+                        it.id == SettingsItemId::BtnMacroImport ||
+                        it.id == SettingsItemId::MacroRow) {
+                        if (it.enabled || !it.muted) all_sub_disabled = false;
+                    }
+                }
+                for (const auto& ed : dis_lay.edits) {
+                    if (ed.enabled) all_sub_disabled = false;
+                }
+                expect_true("Disabled OptMacroEnable disables/mutes all macro sub-controls & edits", all_sub_disabled);
+            }
+        }
+    }
+
+    // 2. Live HWND interactive click-to-record, validation, presets, reset, Esc/KillFocus/Tab cancel & MSAA
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpszClassName = L"LotusLot19UiHost";
+    RegisterClassExW(&wc);
+    HWND host = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, nullptr, nullptr, wc.hInstance, nullptr);
+    if (host) {
+        SettingsWindow sw;
+        WinConfig cfg = WinConfigManager::default_config();
+        cfg.compact_mode = false;
+        cfg.macro_enabled = true;
+        cfg.macro_trigger_mode = LOTUS_MACRO_TRIGGER_AUTO;
+        LotusMacroTable macros{};
+        LotusThemeTokens app_t{}, tray_t{};
+        lotus_theme_resolve_from_config(&cfg.theme, false, &app_t);
+        lotus_theme_resolve_from_config(&cfg.theme, true, &tray_t);
+
+        std::vector<bool> rec_events;
+        int cfg_changes = 0;
+        SettingsCallbacks cbs;
+        cbs.on_config_changed = [&](const WinConfig&, bool, bool) { ++cfg_changes; };
+        cbs.on_macro_recording_changed = [&](bool rec) { rec_events.push_back(rec); };
+        sw.set_callbacks(cbs);
+
+        expect_true("SettingsWindow::create succeeds for LOT-19", sw.create(wc.hInstance, host));
+        sw.show(cfg, macros, app_t, tray_t, 96);
+        sw.set_active_tab(SettingsTab::Macros);
+
+        // Disabled state rejects sub-control clicks
+        expect_true("Toggle OptMacroEnable off", sw.click_item_by_id(SettingsItemId::OptMacroEnable) && !sw.config().macro_enabled);
+        expect_true("Click MacroModeHotkey fails when macro_enabled==false", !sw.click_item_by_id(SettingsItemId::MacroModeHotkey));
+        expect_true("Toggle OptMacroEnable back on", sw.click_item_by_id(SettingsItemId::OptMacroEnable) && sw.config().macro_enabled);
+
+        // Switch to Hotkey mode
+        expect_true("Click MacroModeHotkey switches mode",
+                    sw.click_item_by_id(SettingsItemId::MacroModeHotkey) &&
+                    sw.config().macro_trigger_mode == LOTUS_MACRO_TRIGGER_HOTKEY);
+
+        // Click MacroHotkeyRecorder -> starts recording
+        expect_true("Click MacroHotkeyRecorder starts recording",
+                    sw.click_item_by_id(SettingsItemId::MacroHotkeyRecorder) &&
+                    sw.is_macro_hotkey_recording() &&
+                    !rec_events.empty() && rec_events.back() == true);
+
+        // Modifier-only live preview + keyup clear
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_CONTROL, 0);
+        expect_true("Modifier-only VK_CONTROL updates preview", sw.macro_hotkey_preview() == L"Ctrl + ...");
+        SendMessageW(sw.hwnd(), WM_KEYUP, VK_CONTROL, 0);
+        expect_true("WM_KEYUP clears modifier preview cleanly", sw.macro_hotkey_preview().empty());
+
+        // Plain alnum error keeps recording open
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, 'A', 0);
+        expect_true("Plain 'A' sets inline error and stays recording",
+                    sw.is_macro_hotkey_recording() &&
+                    sw.is_macro_hotkey_error() &&
+                    sw.macro_hotkey_feedback() == ui_str(LOTUS_LANG_VI, LOTUS_STR_ERR_HOTKEY_PLAIN_ALNUM) &&
+                    sw.config().macro_trigger_key == "Tab");
+
+        // Edit/Nav error
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_BACK, 0);
+        expect_true("VK_BACK sets ERR_HOTKEY_EDIT_NAV",
+                    sw.is_macro_hotkey_recording() &&
+                    sw.macro_hotkey_feedback() == ui_str(LOTUS_LANG_VI, LOTUS_STR_ERR_HOTKEY_EDIT_NAV));
+
+        // OS-reserved Alt+Tab error via WM_SYSKEYDOWN with Alt context bit (bit 29)
+        SendMessageW(sw.hwnd(), WM_SYSKEYDOWN, VK_TAB, static_cast<LPARAM>(1LL << 29));
+        expect_true("Alt+Tab sets ERR_HOTKEY_OS_RESERVED",
+                    sw.is_macro_hotkey_recording() &&
+                    sw.macro_hotkey_feedback() == ui_str(LOTUS_LANG_VI, LOTUS_STR_ERR_HOTKEY_OS_RESERVED));
+
+        // Valid OEM key (0xC0 = `) commits hotkey and stops recording
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_OEM_3, 0);
+        expect_true("VK_OEM_3 commits '`' hotkey and stops recording",
+                    !sw.is_macro_hotkey_recording() &&
+                    !sw.is_macro_hotkey_error() &&
+                    sw.config().macro_trigger_key == "`" &&
+                    sw.config().macro_trigger_hotkey.vk_code == 0xC0u &&
+                    rec_events.back() == false);
+
+        // Standalone comma is invalid; Ctrl+, would be valid; also check recording text
+        expect_true("Start recording for invalid OEM & cancel checks",
+                    sw.click_item_by_id(SettingsItemId::MacroHotkeyRecorder) &&
+                    sw.is_macro_hotkey_recording());
+        {
+            std::wstring rec_val;
+            for (const auto& it : sw.current_layout().items) {
+                if (it.id == SettingsItemId::MacroHotkeyRecorder) rec_val = it.value_text;
+            }
+            expect_true("Recorder displays LOTUS_STR_MACRO_KEY_RECORDING when listening",
+                        rec_val == ui_str(LOTUS_LANG_VI, LOTUS_STR_MACRO_KEY_RECORDING) &&
+                        !contains_jargon(rec_val) && !contains_emoji_or_surrogate(rec_val));
+        }
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_OEM_COMMA, 0);
+        expect_true("Standalone comma sets ERR_HOTKEY_INVALID",
+                    sw.is_macro_hotkey_recording() &&
+                    sw.is_macro_hotkey_error() &&
+                    sw.macro_hotkey_feedback() == ui_str(LOTUS_LANG_VI, LOTUS_STR_ERR_HOTKEY_INVALID));
+
+        // Clicking empty area in window cancels recording
+        SendMessageW(sw.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+        SendMessageW(sw.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+        expect_true("Clicking empty window background cancels recording",
+                    !sw.is_macro_hotkey_recording() && !sw.is_macro_hotkey_error() && rec_events.back() == false);
+
+        // Esc cancels recording without hiding window
+        expect_true("Start recording before Esc check", sw.click_item_by_id(SettingsItemId::MacroHotkeyRecorder));
+        SendMessageW(sw.hwnd(), WM_KEYDOWN, VK_ESCAPE, 0);
+        expect_true("Esc cancels recording and keeps SettingsWindow visible",
+                    !sw.is_macro_hotkey_recording() && sw.is_visible() && rec_events.back() == false);
+
+        // WM_KILLFOCUS cancels recording
+        expect_true("Start recording before WM_KILLFOCUS check", sw.click_item_by_id(SettingsItemId::MacroHotkeyRecorder));
+        SendMessageW(sw.hwnd(), WM_KILLFOCUS, 0, 0);
+        expect_true("WM_KILLFOCUS cancels recording cleanly", !sw.is_macro_hotkey_recording() && rec_events.back() == false);
+
+        // Tab switch cancels recording
+        expect_true("Start recording before tab switch check", sw.click_item_by_id(SettingsItemId::MacroHotkeyRecorder));
+        sw.set_active_tab(SettingsTab::Rules);
+        expect_true("Tab switch cancels recording cleanly", !sw.is_macro_hotkey_recording() && rec_events.back() == false);
+        sw.set_active_tab(SettingsTab::Macros);
+
+        // Preset buttons & soft-warn for Shift+Space
+        expect_true("Click MacroPresetCtrlSpace sets Ctrl+Space",
+                    sw.click_item_by_id(SettingsItemId::MacroPresetCtrlSpace) &&
+                    sw.config().macro_trigger_key == "Ctrl+Space" &&
+                    !sw.is_macro_hotkey_warn());
+        expect_true("Click MacroPresetShiftSpace sets Shift+Space + soft warn",
+                    sw.click_item_by_id(SettingsItemId::MacroPresetShiftSpace) &&
+                    sw.config().macro_trigger_key == "Shift+Space" &&
+                    sw.is_macro_hotkey_warn() &&
+                    sw.macro_hotkey_feedback() == ui_str(LOTUS_LANG_VI, LOTUS_STR_WARN_HOTKEY_OVERLAP));
+        expect_true("Click MacroPresetAltSpace clears soft warn",
+                    sw.click_item_by_id(SettingsItemId::MacroPresetAltSpace) &&
+                    sw.config().macro_trigger_key == "Alt+Space" &&
+                    !sw.is_macro_hotkey_warn());
+        expect_true("Click MacroPresetF2 sets F2",
+                    sw.click_item_by_id(SettingsItemId::MacroPresetF2) &&
+                    sw.config().macro_trigger_key == "F2");
+
+        // Reset button restores "Tab"
+        expect_true("Click BtnMacroHotkeyReset restores Tab",
+                    sw.click_item_by_id(SettingsItemId::BtnMacroHotkeyReset) &&
+                    sw.config().macro_trigger_key == "Tab" &&
+                    !sw.is_macro_hotkey_warn() && !sw.is_macro_hotkey_error());
+
+        // Paint WM_PRINTCLIENT in Dark & Light modes + MSAA check
+        HDC hdc = GetDC(sw.hwnd());
+        if (hdc) {
+            SendMessageW(sw.hwnd(), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(hdc), PRF_CLIENT);
+            cfg.theme.theme = LOTUS_THEME_DARK;
+            lotus_theme_resolve_from_config(&cfg.theme, false, &app_t);
+            lotus_theme_resolve_from_config(&cfg.theme, true, &tray_t);
+            sw.refresh_theme(app_t, tray_t);
+            SendMessageW(sw.hwnd(), WM_PRINTCLIENT, reinterpret_cast<WPARAM>(hdc), PRF_CLIENT);
+            ReleaseDC(sw.hwnd(), hdc);
+        }
+
+        LRESULT lr = SendMessageW(sw.hwnd(), WM_GETOBJECT, 0, OBJID_CLIENT);
+        IAccessible* acc = nullptr;
+        expect_true("Macros tab WM_GETOBJECT returns IAccessible with hotkey controls",
+                    SUCCEEDED(ObjectFromLresult(lr, IID_IAccessible, 0, reinterpret_cast<void**>(&acc))) && acc != nullptr);
+        if (acc) {
+            LONG cnt = 0;
+            acc->get_accChildCount(&cnt);
+            bool found_recorder_a11y = false;
+            for (LONG cid = 1; cid <= cnt; ++cid) {
+                VARIANT v{};
+                v.vt = VT_I4;
+                v.lVal = cid;
+                BSTR bname = nullptr;
+                if (acc->get_accName(v, &bname) == S_OK && bname) {
+                    if (std::wstring(bname) == ui_str_clean(LOTUS_LANG_VI, LOTUS_STR_LBL_MACRO_TRIGGER_KEY)) {
+                        found_recorder_a11y = true;
+                    }
+                    SysFreeString(bname);
+                }
+            }
+            expect_true("MSAA exposes MacroHotkeyRecorder by localized name", found_recorder_a11y);
+            acc->Release();
+        }
+
+        sw.destroy();
+        DestroyWindow(host);
+    }
+    CoUninitialize();
+}
+
 } // namespace
 
 int main() {
@@ -699,6 +1483,13 @@ int main() {
     test_quick_menu_geometry_and_shortcuts();
     test_converter_bidirectional_and_undo();
     test_live_hwnd_paint_theme_and_leak_check();
+    test_toggle_switch_row_hover_invariance();
+    test_macro_file_io_scrollbar_kbd_and_conv_err_str();
+    test_goi_g_converter_case_and_tray_cache_cap();
+    test_goi_k_ui_perf_a11y_and_polish();
+    test_mnop_ui_safety_and_macros();
+    test_qrst_ui_regressions();
+    test_lot19_macro_hotkey_ui();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

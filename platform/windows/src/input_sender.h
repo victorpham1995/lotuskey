@@ -33,11 +33,15 @@ class IInputTransport {
 public:
     virtual ~IInputTransport() = default;
     virtual bool send_inputs(const std::vector<INPUT>& inputs) = 0;
+    virtual size_t send_inputs_counted(const std::vector<INPUT>& inputs) {
+        return send_inputs(inputs) ? inputs.size() : 0;
+    }
 };
 
 class Win32InputTransport final : public IInputTransport {
 public:
     bool send_inputs(const std::vector<INPUT>& inputs) override;
+    size_t send_inputs_counted(const std::vector<INPUT>& inputs) override;
 };
 
 class RecordingInputTransport final : public IInputTransport {
@@ -45,6 +49,7 @@ public:
     std::vector<INPUT> events;
 
     bool send_inputs(const std::vector<INPUT>& inputs) override;
+    size_t send_inputs_counted(const std::vector<INPUT>& inputs) override;
     void clear();
 
     size_t backspace_press_count() const;
@@ -59,6 +64,7 @@ public:
 
     void set_transport(IInputTransport* transport);
     IInputTransport* transport() const { return transport_; }
+    size_t last_sent_input_count() const { return last_sent_input_count_; }
 
     /// Computes minimal UTF-8 diff preserving longest valid UTF-8 codepoint prefix.
     static TextDiff compute_diff(const std::string& old_utf8, const std::string& new_utf8);
@@ -89,10 +95,12 @@ public:
 
     static bool is_browser_window_class(const std::string& class_name);
     static bool is_browser_process_name(const std::string& exe_name_lower);
+    static bool is_url_bar_focus_class(const std::string& focus_class);
 
 private:
     Win32InputTransport default_transport_;
     IInputTransport* transport_ = nullptr;
+    size_t last_sent_input_count_ = 0;
 };
 
 } // namespace lotus::win

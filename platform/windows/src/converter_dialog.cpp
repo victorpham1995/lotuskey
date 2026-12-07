@@ -1,4 +1,5 @@
 #include "converter_dialog.h"
+#include "ui_a11y_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -75,9 +76,9 @@ std::string latin1_bytes_to_utf8(const char* raw) {
 }
 
 bool open_clipboard_with_retry(HWND owner) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (OpenClipboard(owner)) return true;
-        Sleep(5);
+        Sleep(2);
     }
     return false;
 }
@@ -112,6 +113,17 @@ std::wstring converter_charset_label(int charset_id, LotusLang lang) {
         }
     }
     return ui_str(lang, LOTUS_STR_CS_UNICODE);
+}
+
+std::wstring converter_case_label(int case_mode, LotusLang lang) {
+    switch (case_mode) {
+        case LOTUS_CASE_UPPER: return ui_str(lang, LOTUS_STR_CASE_UPPER);
+        case LOTUS_CASE_LOWER: return ui_str(lang, LOTUS_STR_CASE_LOWER);
+        case LOTUS_CASE_TITLE: return ui_str(lang, LOTUS_STR_CASE_TITLE);
+        case LOTUS_CASE_CAPITALIZE_FIRST: return ui_str(lang, LOTUS_STR_CASE_CAP_FIRST);
+        case LOTUS_CASE_NONE:
+        default:               return ui_str(lang, LOTUS_STR_CASE_NONE);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +197,25 @@ bool Win32ClipboardBackend::write_text_utf8(const std::string& utf8) {
         return false;
     }
 
+    auto set_zero_dword_format = [](const wchar_t* fmt_name) {
+        UINT fmt = RegisterClipboardFormatW(fmt_name);
+        if (fmt == 0) return;
+        HGLOBAL hd = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+        if (!hd) return;
+        if (void* pd = GlobalLock(hd)) {
+            DWORD zero = 0;
+            std::memcpy(pd, &zero, sizeof(DWORD));
+            GlobalUnlock(hd);
+            if (!SetClipboardData(fmt, hd)) {
+                GlobalFree(hd);
+            }
+        } else {
+            GlobalFree(hd);
+        }
+    };
+    set_zero_dword_format(L"CanIncludeInClipboardHistory");
+    set_zero_dword_format(L"ExcludeClipboardContentFromMonitorProcessing");
+
     CloseClipboard();
     return true;
 }
@@ -211,7 +242,11 @@ void ClipboardConverterModel::swap_charsets() {
 
 std::string ClipboardConverterModel::convert_text(const std::string& src_utf8) const {
     if (src_utf8.empty()) return {};
-    size_t cap = std::max<size_t>(4096, src_utf8.size() * 4 + 64);
+    constexpr size_t kMaxConvertInputBytes = 4u * 1024u * 1024u;
+    if (src_utf8.size() > kMaxConvertInputBytes) {
+        return {};
+    }
+    size_t cap = std::max<size_t>(4096, src_utf8.size() * 6 + 128);
     std::vector<char> out(cap, '\0');
     lotus_convert_text_bidirectional(
         src_utf8.c_str(),
@@ -236,12 +271,21 @@ ClipboardConversionResult ClipboardConverterModel::convert_clipboard(
         return res;
     }
 
+    constexpr size_t kMaxClipboardBytes = 4u * 1024u * 1024u;
+    if (raw.size() > kMaxClipboardBytes) {
+        res.ok = false;
+        res.status_message = (lang == LOTUS_LANG_EN)
+            ? L"Clipboard text exceeds 4 MB limit."
+            : L"V\x0103n b\x1ea3n b\x1ea3ng t\x1ea1m v\x01b0\x1ee3t qu\x00e1 4 MB.";
+        return res;
+    }
+
     std::string converted = convert_text(raw);
     undo_snapshot_utf8_ = raw;
     has_undo_snapshot_ = true;
 
     if (!clipboard.write_text_utf8(converted)) {
-        res.status_message = ui_str(lang, LOTUS_STR_CONV_STATUS_EMPTY);
+        res.status_message = ui_str(lang, LOTUS_STR_CONV_STATUS_WRITE_ERR);
         return res;
     }
 
@@ -262,6 +306,7 @@ ClipboardConversionResult ClipboardConverterModel::undo_clipboard(
         return res;
     }
     if (!clipboard.write_text_utf8(undo_snapshot_utf8_)) {
+        res.status_message = ui_str(lang, LOTUS_STR_CONV_STATUS_WRITE_ERR);
         return res;
     }
     res.ok = true;
@@ -349,6 +394,17 @@ ConverterLayout compute_converter_layout(
         dst_dd.interactive = true;
         dst_dd.label = converter_charset_label(model.dst_charset(), lang);
         layout.items.push_back(std::move(dst_dd));
+
+        y += row_h + row_gap;
+
+        // Case transform row
+        layout.case_label_rect = RECT{ pad_x, y, pad_x + label_col, y + row_h };
+        ConverterItemRect case_dd;
+        case_dd.id = ConverterItemId::CaseTransformDropdown;
+        case_dd.rect = RECT{ ctrl_x, y, ctrl_x + ctrl_w, y + row_h };
+        case_dd.interactive = true;
+        case_dd.label = converter_case_label(model.case_transform(), lang);
+        layout.items.push_back(std::move(case_dd));
 
         y += row_h + ui_scale_dip(10, dpi);
 
@@ -495,12 +551,15 @@ bool ConverterDialog::create(HINSTANCE hinstance, HWND owner_hwnd) {
 }
 
 void ConverterDialog::destroy() {
+    a11y_slot_.detach();
     dropdown_.dismiss();
     if (hwnd_) {
         HWND w = hwnd_;
         hwnd_ = nullptr;
         DestroyWindow(w);
     }
+    backbuffer_.release();
+    font_cache_.release();
     destroy_window_app_icons(app_icon_big_, app_icon_small_);
     if (edit_font_) {
         DeleteObject(edit_font_);
@@ -530,12 +589,14 @@ void ConverterDialog::create_child_edits() {
     );
 
     if (src_edit_) {
+        SendMessageW(src_edit_, EM_SETLIMITTEXT, static_cast<WPARAM>(2u * 1024u * 1024u), 0);
         SetPropW(src_edit_, L"LotusConvDlg", this);
         orig_src_edit_proc_ = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(src_edit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(edit_subclass_proc))
         );
     }
     if (dst_edit_) {
+        SendMessageW(dst_edit_, EM_SETLIMITTEXT, static_cast<WPARAM>(2u * 1024u * 1024u), 0);
         SetPropW(dst_edit_, L"LotusConvDlg", this);
         orig_dst_edit_proc_ = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(dst_edit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(edit_subclass_proc))
@@ -545,29 +606,47 @@ void ConverterDialog::create_child_edits() {
 }
 
 void ConverterDialog::update_edit_styles_and_fonts() {
-    if (edit_font_) {
-        DeleteObject(edit_font_);
-        edit_font_ = nullptr;
+    if (has_last_edit_style_ &&
+        last_edit_font_dpi_ == dpi_ &&
+        last_edit_bg_rgb_ == tokens_.bg_input &&
+        last_edit_dark_ == tokens_.is_dark) {
+        return;
     }
-    int font_px = -ui_scale_dip(12, dpi_);
-    edit_font_ = CreateFontW(
-        font_px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
-    );
-    if (edit_bg_brush_) {
-        DeleteObject(edit_bg_brush_);
+
+    if (!has_last_edit_style_ || last_edit_font_dpi_ != dpi_ || !edit_font_) {
+        if (edit_font_) {
+            DeleteObject(edit_font_);
+            edit_font_ = nullptr;
+        }
+        int font_px = -ui_scale_dip(12, dpi_);
+        edit_font_ = CreateFontW(
+            font_px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
+        );
     }
-    edit_bg_brush_ = create_theme_brush(tokens_.bg_input);
+    if (!has_last_edit_style_ || last_edit_bg_rgb_ != tokens_.bg_input || !edit_bg_brush_) {
+        if (edit_bg_brush_) {
+            DeleteObject(edit_bg_brush_);
+        }
+        edit_bg_brush_ = create_theme_brush(tokens_.bg_input);
+    }
 
     for (HWND ed : { src_edit_, dst_edit_ }) {
         if (!ed) continue;
-        if (edit_font_) {
+        if (edit_font_ && (!has_last_edit_style_ || last_edit_font_dpi_ != dpi_)) {
             SendMessageW(ed, WM_SETFONT, reinterpret_cast<WPARAM>(edit_font_), TRUE);
         }
-        apply_dark_mode_to_child_control(ed, tokens_.is_dark);
+        if (!has_last_edit_style_ || last_edit_dark_ != tokens_.is_dark) {
+            apply_dark_mode_to_child_control(ed, tokens_.is_dark);
+        }
         InvalidateRect(ed, nullptr, TRUE);
     }
+
+    last_edit_font_dpi_ = dpi_;
+    last_edit_bg_rgb_ = tokens_.bg_input;
+    last_edit_dark_ = tokens_.is_dark;
+    has_last_edit_style_ = true;
 }
 
 void ConverterDialog::position_child_edits() {
@@ -606,11 +685,15 @@ void ConverterDialog::show(
     rebuild_layout_and_resize();
     apply_chrome();
 
-    // Pre-populate source box cleanly with current clipboard text if available
-    std::string clip_utf8;
-    if (win32_clipboard_.read_text_utf8(clip_utf8) && !clip_utf8.empty()) {
-        set_edit_utf8(src_edit_, clip_utf8);
-        set_edit_utf8(dst_edit_, model_.convert_text(clip_utf8));
+    // Pre-populate source box cleanly with current clipboard text only if user input is currently empty
+    if (get_edit_utf8(src_edit_).empty()) {
+        std::string clip_utf8;
+        constexpr size_t kMaxPreloadBytes = 4u * 1024u * 1024u;
+        if (win32_clipboard_.read_text_utf8(clip_utf8) && !clip_utf8.empty() &&
+            clip_utf8.size() <= kMaxPreloadBytes) {
+            set_edit_utf8(src_edit_, clip_utf8);
+            set_edit_utf8(dst_edit_, model_.convert_text(clip_utf8));
+        }
     }
 
     // Center on monitor work area on first show if at CW_USEDEFAULT or offscreen
@@ -628,6 +711,7 @@ void ConverterDialog::show(
 
     ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
+    SetFocus(src_edit_ ? src_edit_ : hwnd_);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -636,6 +720,7 @@ void ConverterDialog::hide() {
     if (hwnd_ && IsWindowVisible(hwnd_)) {
         ShowWindow(hwnd_, SW_HIDE);
     }
+    backbuffer_.release();
 }
 
 bool ConverterDialog::is_visible() const {
@@ -665,11 +750,22 @@ void ConverterDialog::set_theme_config(const LotusThemeConfig& theme_cfg) {
     if (hwnd_) apply_chrome();
 }
 
-void ConverterDialog::set_dpi(UINT dpi) {
+void ConverterDialog::set_dpi(UINT dpi, const RECT* suggested_rect) {
     if (dpi < 96) dpi = 96;
-    if (dpi_ == dpi) return;
+    if (dpi_ == dpi && !suggested_rect) return;
     dpi_ = dpi;
     if (!hwnd_) return;
+    if (suggested_rect) {
+        SetWindowPos(
+            hwnd_,
+            nullptr,
+            suggested_rect->left,
+            suggested_rect->top,
+            suggested_rect->right - suggested_rect->left,
+            suggested_rect->bottom - suggested_rect->top,
+            SWP_NOZORDER | SWP_NOACTIVATE
+        );
+    }
     apply_window_app_icon(hwnd_, hinstance_, dpi_, app_icon_big_, app_icon_small_);
     update_edit_styles_and_fonts();
     rebuild_layout_and_resize();
@@ -774,7 +870,7 @@ bool ConverterDialog::trigger_copy_result(IClipboardBackend* override_clipboard)
     }
     IClipboardBackend& cb = override_clipboard ? *override_clipboard : win32_clipboard_;
     bool ok = cb.write_text_utf8(dst);
-    status_text_ = ok ? str_conv_copied(lang_) : ui_str(lang_, LOTUS_STR_CONV_STATUS_EMPTY);
+    status_text_ = ok ? str_conv_copied(lang_) : ui_str(lang_, LOTUS_STR_CONV_STATUS_WRITE_ERR);
     status_is_error_ = !ok;
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     return ok;
@@ -840,6 +936,162 @@ void ConverterDialog::open_charset_dropdown(bool is_source) {
     );
 }
 
+void ConverterDialog::open_case_dropdown() {
+    RECT anchor_client{};
+    bool found = false;
+    for (const auto& item : layout_.items) {
+        if (item.id == ConverterItemId::CaseTransformDropdown) {
+            anchor_client = item.rect;
+            found = true;
+            break;
+        }
+    }
+    if (!found || !hwnd_) return;
+
+    POINT tl{ anchor_client.left, anchor_client.top };
+    POINT br{ anchor_client.right, anchor_client.bottom };
+    ClientToScreen(hwnd_, &tl);
+    ClientToScreen(hwnd_, &br);
+    RECT anchor_screen{ tl.x, tl.y, br.x, br.y };
+
+    struct CaseOpt {
+        int val;
+        LotusStringId sid;
+    };
+    const CaseOpt kCases[5] = {
+        { LOTUS_CASE_NONE,             LOTUS_STR_CASE_NONE },
+        { LOTUS_CASE_UPPER,            LOTUS_STR_CASE_UPPER },
+        { LOTUS_CASE_LOWER,            LOTUS_STR_CASE_LOWER },
+        { LOTUS_CASE_TITLE,            LOTUS_STR_CASE_TITLE },
+        { LOTUS_CASE_CAPITALIZE_FIRST, LOTUS_STR_CASE_CAP_FIRST }
+    };
+    std::vector<DropdownOptionItem> opts;
+    for (const auto& c : kCases) {
+        DropdownOptionItem opt;
+        opt.value = c.val;
+        opt.label = ui_str(lang_, c.sid);
+        opt.selected = (c.val == model_.case_transform());
+        opts.push_back(std::move(opt));
+    }
+
+    open_dropdown_kind_ = 3;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+
+    dropdown_.show(
+        hinstance_,
+        hwnd_,
+        anchor_screen,
+        anchor_client.right - anchor_client.left,
+        opts,
+        tokens_,
+        theme_cfg_,
+        dpi_,
+        [this](int /*idx*/, int val) {
+            model_.set_case_transform(val);
+            rebuild_layout_and_resize();
+            std::string cur_src = get_edit_utf8(src_edit_);
+            if (!cur_src.empty()) {
+                set_edit_utf8(dst_edit_, model_.convert_text(cur_src));
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        },
+        [this]() {
+            open_dropdown_kind_ = 0;
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+        }
+    );
+}
+
+void ConverterDialog::move_focus(int delta) {
+    const int n = static_cast<int>(layout_.items.size());
+    if (n <= 0) return;
+    int idx = (focused_idx_ >= 0 && focused_idx_ < n) ? focused_idx_ : -1;
+    const int prev_focused = focused_idx_;
+    for (int step = 0; step < n; ++step) {
+        if (idx < 0) {
+            idx = (delta >= 0) ? 0 : (n - 1);
+        } else {
+            idx = (idx + delta + n) % n;
+        }
+        const auto& it = layout_.items[static_cast<size_t>(idx)];
+        if (it.interactive && it.enabled) {
+            focused_idx_ = idx;
+            if (hwnd_) {
+                LONG child_id = 0;
+                for (int k = 0; k <= idx; ++k) {
+                    if (layout_.items[static_cast<size_t>(k)].interactive) ++child_id;
+                }
+                if (child_id > 0) {
+                    NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, child_id);
+                }
+            }
+            const RECT* old_r = (prev_focused >= 0 && prev_focused < n) ? &layout_.items[static_cast<size_t>(prev_focused)].rect : nullptr;
+            const RECT* new_r = &layout_.items[static_cast<size_t>(focused_idx_)].rect;
+            invalidate_item_transition(hwnd_, old_r, new_r);
+            return;
+        }
+    }
+}
+
+void ConverterDialog::cycle_focus_tab(int delta) {
+    const int step_dir = (delta >= 0) ? 1 : -1;
+    std::vector<HWND> visible_edits;
+    if (src_edit_ && IsWindowVisible(src_edit_)) visible_edits.push_back(src_edit_);
+    if (dst_edit_ && IsWindowVisible(dst_edit_)) visible_edits.push_back(dst_edit_);
+
+    HWND cur_focus = GetFocus();
+    for (size_t i = 0; i < visible_edits.size(); ++i) {
+        if (visible_edits[i] == cur_focus) {
+            int next_ei = static_cast<int>(i) + step_dir;
+            if (next_ei >= 0 && next_ei < static_cast<int>(visible_edits.size())) {
+                SetFocus(visible_edits[static_cast<size_t>(next_ei)]);
+                if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+                return;
+            }
+            focused_idx_ = -1;
+            if (hwnd_) SetFocus(hwnd_);
+            move_focus(step_dir);
+            return;
+        }
+    }
+
+    std::vector<int> nav_items;
+    for (size_t i = 0; i < layout_.items.size(); ++i) {
+        if (layout_.items[i].interactive && layout_.items[i].enabled) {
+            nav_items.push_back(static_cast<int>(i));
+        }
+    }
+    if (nav_items.empty()) {
+        if (!visible_edits.empty()) {
+            SetFocus(step_dir > 0 ? visible_edits.front() : visible_edits.back());
+        }
+        return;
+    }
+
+    int pos = -1;
+    for (size_t i = 0; i < nav_items.size(); ++i) {
+        if (nav_items[i] == focused_idx_) {
+            pos = static_cast<int>(i);
+            break;
+        }
+    }
+    if (!visible_edits.empty()) {
+        bool enter_edits = (step_dir > 0 && pos >= 0 && pos + 1 == static_cast<int>(nav_items.size())) ||
+                           (step_dir < 0 && pos <= 0);
+        if (enter_edits) {
+            const int prev = focused_idx_;
+            focused_idx_ = -1;
+            const RECT* old_r = (prev >= 0 && static_cast<size_t>(prev) < layout_.items.size())
+                ? &layout_.items[static_cast<size_t>(prev)].rect : nullptr;
+            invalidate_item_transition(hwnd_, old_r, nullptr);
+            SetFocus(step_dir > 0 ? visible_edits.front() : visible_edits.back());
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
+    }
+    move_focus(step_dir);
+}
+
 void ConverterDialog::activate_item(ConverterItemId id) {
     switch (id) {
         case ConverterItemId::SrcCharsetDropdown:
@@ -847,6 +1099,9 @@ void ConverterDialog::activate_item(ConverterItemId id) {
             return;
         case ConverterItemId::DstCharsetDropdown:
             open_charset_dropdown(false);
+            return;
+        case ConverterItemId::CaseTransformDropdown:
+            open_case_dropdown();
             return;
         case ConverterItemId::BtnSwapCharsets: {
             model_.swap_charsets();
@@ -875,7 +1130,7 @@ void ConverterDialog::activate_item(ConverterItemId id) {
     }
 }
 
-void ConverterDialog::paint(HDC target_dc) {
+void ConverterDialog::paint(HDC target_dc, const RECT* dirty_rect) {
     if (!hwnd_ || !target_dc) return;
 
     RECT rc{};
@@ -884,14 +1139,10 @@ void ConverterDialog::paint(HDC target_dc) {
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    HDC mem_dc = CreateCompatibleDC(target_dc);
+    HDC mem_dc = backbuffer_.begin_paint(target_dc, w, h);
     if (!mem_dc) return;
-    HBITMAP bmp = CreateCompatibleBitmap(target_dc, w, h);
-    if (!bmp) {
-        DeleteDC(mem_dc);
-        return;
-    }
-    HGDIOBJ old = SelectObject(mem_dc, bmp);
+    font_cache_.ensure(dpi_);
+    const bool need_full = backbuffer_.consume_needs_full_clear();
 
     {
         Gdiplus::Graphics g(mem_dc);
@@ -902,15 +1153,11 @@ void ConverterDialog::paint(HDC target_dc) {
         Gdiplus::SolidBrush bg(to_gdip(tokens_.bg_surface));
         g.FillRectangle(&bg, 0, 0, w, h);
 
-        Gdiplus::FontFamily ff(L"Segoe UI");
-        const float px_title = static_cast<float>(ui_scale_dip(14, dpi_));
-        const float px_reg = static_cast<float>(ui_scale_dip(12, dpi_));
-        const float px_sm = static_cast<float>(ui_scale_dip(11, dpi_));
-        Gdiplus::Font font_title(&ff, px_title, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_reg(&ff, px_reg, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_bold(&ff, px_reg, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        Gdiplus::Font font_sm(&ff, px_sm, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_sm_b(&ff, px_sm, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font& font_title = font_cache_.title();
+        const Gdiplus::Font& font_reg = font_cache_.reg();
+        const Gdiplus::Font& font_bold = font_cache_.bold();
+        const Gdiplus::Font& font_sm = font_cache_.sm();
+        const Gdiplus::Font& font_sm_b = font_cache_.sm_b();
 
         Gdiplus::StringFormat fmt_left;
         fmt_left.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -979,6 +1226,14 @@ void ConverterDialog::paint(HDC target_dc) {
                                static_cast<float>(layout_.dst_label_rect.bottom - layout_.dst_label_rect.top)),
                 &fmt_left, &lbl_b
             );
+            g.DrawString(
+                ui_str_clean(lang_, LOTUS_STR_CONV_CASE).c_str(), -1, &font_reg,
+                Gdiplus::RectF(static_cast<float>(layout_.case_label_rect.left),
+                               static_cast<float>(layout_.case_label_rect.top),
+                               static_cast<float>(layout_.case_label_rect.right - layout_.case_label_rect.left),
+                               static_cast<float>(layout_.case_label_rect.bottom - layout_.case_label_rect.top)),
+                &fmt_left, &lbl_b
+            );
         }
 
         // 3. Text Box Labels + EDIT frames (6px concentric)
@@ -1012,11 +1267,15 @@ void ConverterDialog::paint(HDC target_dc) {
         for (size_t i = 0; i < layout_.items.size(); ++i) {
             const auto& item = layout_.items[i];
             const bool hov = (static_cast<int>(i) == hovered_idx_);
-            if (item.id == ConverterItemId::SrcCharsetDropdown || item.id == ConverterItemId::DstCharsetDropdown) {
+            const bool foc = (static_cast<int>(i) == focused_idx_);
+            if (item.id == ConverterItemId::SrcCharsetDropdown ||
+                item.id == ConverterItemId::DstCharsetDropdown ||
+                item.id == ConverterItemId::CaseTransformDropdown) {
                 const bool is_open =
                     (item.id == ConverterItemId::SrcCharsetDropdown && open_dropdown_kind_ == 1) ||
-                    (item.id == ConverterItemId::DstCharsetDropdown && open_dropdown_kind_ == 2);
-                draw_dropdown_box(g, item.rect, rx_ctrl, tokens_, item.label, font_reg, is_open, hov, false);
+                    (item.id == ConverterItemId::DstCharsetDropdown && open_dropdown_kind_ == 2) ||
+                    (item.id == ConverterItemId::CaseTransformDropdown && open_dropdown_kind_ == 3);
+                draw_dropdown_box(g, item.rect, rx_ctrl, tokens_, item.label, font_reg, is_open, hov, foc);
             } else {
                 draw_neutral_button(
                     g,
@@ -1028,7 +1287,7 @@ void ConverterDialog::paint(HDC target_dc) {
                     item.primary_accent,
                     item.enabled,
                     hov,
-                    false
+                    foc
                 );
             }
         }
@@ -1047,10 +1306,7 @@ void ConverterDialog::paint(HDC target_dc) {
         }
     }
 
-    BitBlt(target_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-    SelectObject(mem_dc, old);
-    DeleteObject(bmp);
-    DeleteDC(mem_dc);
+    backbuffer_.blit(target_dc, w, h, need_full ? nullptr : dirty_rect);
 }
 
 LRESULT CALLBACK ConverterDialog::edit_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1058,8 +1314,19 @@ LRESULT CALLBACK ConverterDialog::edit_subclass_proc(HWND hwnd, UINT msg, WPARAM
     WNDPROC orig = (dlg && hwnd == dlg->dst_edit_) ? dlg->orig_dst_edit_proc_ : (dlg ? dlg->orig_src_edit_proc_ : nullptr);
     if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) {
         if (dlg && dlg->hwnd_) InvalidateRect(dlg->hwnd_, nullptr, FALSE);
+    } else if (msg == WM_KEYDOWN && wParam == 'A' &&
+               (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+               (GetKeyState(VK_MENU) & 0x8000) == 0) {
+        SendMessageW(hwnd, EM_SETSEL, 0, -1);
+        return 0;
+    } else if (msg == WM_KEYDOWN && wParam == VK_TAB && dlg) {
+        bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        dlg->cycle_focus_tab(shift_down ? -1 : 1);
+        return 0;
     } else if (msg == WM_KEYDOWN && wParam == VK_ESCAPE) {
         if (dlg) dlg->hide();
+        return 0;
+    } else if (msg == WM_CHAR && (wParam == 0x01 || wParam == '\t' || wParam == 0x1B)) {
         return 0;
     }
     return orig ? CallWindowProcW(orig, hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1083,6 +1350,51 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_ERASEBKGND:
             return 1;
 
+        case WM_GETOBJECT:
+            return a11y_slot_.handle_wm_getobject(hwnd_, wParam, lParam, [this]() {
+                if (layout_.items.empty()) {
+                    layout_ = compute_converter_layout(model_, lang_, dpi_);
+                }
+                AccessibleWindowHost host;
+                host.window_name = ui_str(lang_, LOTUS_STR_CONV_TITLE);
+                std::vector<ConverterItemId> item_ids;
+                for (size_t i = 0; i < layout_.items.size(); ++i) {
+                    const auto& it = layout_.items[i];
+                    if (!it.interactive) continue;
+                    AccessibleItemInfo ai;
+                    ai.client_rect = it.rect;
+                    ai.name = it.label;
+                    if (it.id == ConverterItemId::SrcCharsetDropdown ||
+                        it.id == ConverterItemId::DstCharsetDropdown ||
+                        it.id == ConverterItemId::CaseTransformDropdown) {
+                        ai.role = ROLE_SYSTEM_DROPLIST;
+                        ai.value = it.label;
+                    } else {
+                        ai.role = ROLE_SYSTEM_PUSHBUTTON;
+                    }
+                    if (!it.enabled) {
+                        ai.state |= STATE_SYSTEM_UNAVAILABLE;
+                    }
+                    if (static_cast<int>(i) == focused_idx_) {
+                        host.focused_child_index = static_cast<int>(host.items.size());
+                    }
+                    item_ids.push_back(it.id);
+                    host.items.push_back(std::move(ai));
+                }
+                host.on_do_default_action = [this, item_ids](int child_idx) {
+                    if (!hwnd_ || !IsWindow(hwnd_) || !IsWindowVisible(hwnd_)) return;
+                    if (child_idx < 0 || static_cast<size_t>(child_idx) >= item_ids.size()) return;
+                    const ConverterItemId target_id = item_ids[static_cast<size_t>(child_idx)];
+                    for (const auto& it : layout_.items) {
+                        if (it.id == target_id && it.interactive && it.enabled) {
+                            activate_item(it.id);
+                            break;
+                        }
+                    }
+                };
+                return host;
+            });
+
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORSTATIC: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
@@ -1094,13 +1406,13 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_PAINT: {
             PAINTSTRUCT ps{};
             HDC dc = BeginPaint(hwnd_, &ps);
-            paint(dc);
+            paint(dc, &ps.rcPaint);
             EndPaint(hwnd_, &ps);
             return 0;
         }
 
         case WM_PRINTCLIENT:
-            paint(reinterpret_cast<HDC>(wParam));
+            paint(reinterpret_cast<HDC>(wParam), nullptr);
             return 0;
 
         case WM_MOUSEMOVE: {
@@ -1114,8 +1426,11 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_converter(layout_, pt);
             if (idx != hovered_idx_) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_idx_ >= 0 && hovered_idx_ < n) ? &layout_.items[static_cast<size_t>(hovered_idx_)].rect : nullptr;
+                const RECT* new_r = (idx >= 0 && idx < n) ? &layout_.items[static_cast<size_t>(idx)].rect : nullptr;
                 hovered_idx_ = idx;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, new_r);
             }
             return 0;
         }
@@ -1123,15 +1438,41 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_MOUSELEAVE:
             mouse_tracking_ = false;
             if (hovered_idx_ != -1) {
+                const int n = static_cast<int>(layout_.items.size());
+                const RECT* old_r = (hovered_idx_ >= 0 && hovered_idx_ < n) ? &layout_.items[static_cast<size_t>(hovered_idx_)].rect : nullptr;
                 hovered_idx_ = -1;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, old_r, nullptr);
             }
             return 0;
 
+        case WM_LBUTTONDOWN: {
+            POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            pressed_idx_ = hit_test_converter(layout_, pt);
+            has_press_down_ = true;
+            if (pressed_idx_ >= 0 && IsWindowVisible(hwnd_)) {
+                SetCapture(hwnd_);
+            }
+            return 0;
+        }
+
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            pressed_idx_ = -1;
+            has_press_down_ = false;
+            return 0;
+
         case WM_LBUTTONUP: {
+            if (GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
+            bool had_down = has_press_down_;
+            int expected = pressed_idx_;
+            has_press_down_ = false;
+            pressed_idx_ = -1;
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_converter(layout_, pt);
-            if (idx >= 0) {
+            if (idx >= 0 && (!had_down || idx == expected)) {
+                focused_idx_ = idx;
                 activate_item(layout_.items[static_cast<size_t>(idx)].id);
             }
             return 0;
@@ -1139,13 +1480,49 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
 
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE) {
-                hide();
+                if (dropdown_.is_visible()) {
+                    dropdown_.dismiss();
+                } else {
+                    hide();
+                }
+                return 0;
+            }
+            if (wParam == VK_TAB) {
+                bool shift_down = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                cycle_focus_tab(shift_down ? -1 : 1);
+                return 0;
+            }
+            if (wParam == VK_DOWN || wParam == VK_RIGHT) {
+                move_focus(1);
+                return 0;
+            }
+            if (wParam == VK_UP || wParam == VK_LEFT) {
+                move_focus(-1);
+                return 0;
+            }
+            if ((wParam == VK_SPACE || wParam == VK_RETURN) &&
+                focused_idx_ >= 0 &&
+                static_cast<size_t>(focused_idx_) < layout_.items.size()) {
+                const auto& item = layout_.items[static_cast<size_t>(focused_idx_)];
+                if (item.interactive && item.enabled) {
+                    activate_item(item.id);
+                }
                 return 0;
             }
             break;
 
+        case WM_CHAR:
+            if (wParam == VK_TAB || wParam == VK_ESCAPE || wParam == VK_RETURN) {
+                return 0;
+            }
+            break;
+
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
         case WM_SETTINGCHANGE:
-            if (is_system_theme_change_msg(msg, lParam)) {
+            if (msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE || is_system_theme_change_msg(msg, lParam) ||
+                (lParam != 0 && _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"Accessibility") == 0)) {
+                lotus_theme_invalidate_win_os_cache();
                 LotusThemeTokens tok{};
                 lotus_theme_resolve_from_config(&theme_cfg_, false, &tok);
                 refresh_theme(tok);
@@ -1154,7 +1531,7 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             break;
 
         case WM_DPICHANGED:
-            set_dpi(HIWORD(wParam));
+            set_dpi(HIWORD(wParam), reinterpret_cast<const RECT*>(lParam));
             return 0;
 
         case WM_CLOSE:
@@ -1162,7 +1539,10 @@ LRESULT ConverterDialog::handle_message(UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
 
         case WM_DESTROY:
+            a11y_slot_.detach();
             dropdown_.dismiss();
+            backbuffer_.release();
+            font_cache_.release();
             if (src_edit_ && orig_src_edit_proc_) {
                 SetWindowLongPtrW(src_edit_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig_src_edit_proc_));
                 RemovePropW(src_edit_, L"LotusConvDlg");

@@ -7,6 +7,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -78,14 +79,23 @@ std::string read_text_file_utf8(const std::string& path_utf8, bool* out_ok = nul
     FILE* fp = lotus_fopen_utf8(path_utf8.c_str(), "rb");
     if (!fp) return {};
 
+    constexpr size_t kMaxConfigBytes = 1048576u; // 1 MiB cap
     std::string out;
     char buf[4096];
-    while (true) {
-        size_t n = std::fread(buf, 1, sizeof(buf), fp);
+    bool truncated = false;
+    while (out.size() < kMaxConfigBytes) {
+        size_t want = std::min<size_t>(sizeof(buf), kMaxConfigBytes - out.size());
+        size_t n = std::fread(buf, 1, want, fp);
         if (n > 0) out.append(buf, n);
-        if (n < sizeof(buf)) break;
+        if (n < want) break;
+        if (out.size() >= kMaxConfigBytes) {
+            int extra = std::fgetc(fp);
+            if (extra != EOF) truncated = true;
+            break;
+        }
     }
     std::fclose(fp);
+    (void)truncated;
 
     // Strip UTF-8 BOM if an external editor saved one
     if (out.size() >= 3 &&
@@ -98,15 +108,122 @@ std::string read_text_file_utf8(const std::string& path_utf8, bool* out_ok = nul
     return out;
 }
 
-bool write_text_file_utf8(const std::string& path_utf8, const std::string& content) {
-    FILE* fp = lotus_fopen_utf8(path_utf8.c_str(), "wb");
-    if (!fp) return false;
-    bool ok = true;
-    if (!content.empty()) {
-        ok = (std::fwrite(content.data(), 1, content.size(), fp) == content.size());
+bool is_safe_directory_no_reparse(const std::wstring& dir_w) {
+    if (dir_w.empty()) return false;
+    HANDLE hdir = CreateFileW(
+        dir_w.c_str(),
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        nullptr
+    );
+    if (hdir == INVALID_HANDLE_VALUE) {
+        return false;
     }
-    if (std::fclose(fp) != 0) ok = false;
-    return ok;
+    BY_HANDLE_FILE_INFORMATION bhfi{};
+    const BOOL ok = GetFileInformationByHandle(hdir, &bhfi);
+    CloseHandle(hdir);
+    if (!ok) return false;
+    return (bhfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+           (bhfi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+}
+
+std::string sanitize_conf_value(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (char ch : raw) {
+        if (ch == '\r' || ch == '\n' || ch == '"' || ch == '\0') continue;
+        out.push_back(ch);
+    }
+    return out;
+}
+
+bool write_text_file_utf8(const std::string& path_utf8, const std::string& content) {
+    std::wstring dst_w = utf8_to_wide(path_utf8);
+    if (dst_w.empty()) return false;
+
+    const size_t slash_pos = dst_w.find_last_of(L"\\/");
+    if (slash_pos != std::wstring::npos && slash_pos > 0) {
+        std::wstring parent_w = dst_w.substr(0, slash_pos);
+        if (parent_w.size() == 2 && parent_w[1] == L':') {
+            parent_w.push_back(L'\\');
+        }
+        if (!is_safe_directory_no_reparse(parent_w)) {
+            return false;
+        }
+    }
+
+    DWORD dst_attrs = GetFileAttributesW(dst_w.c_str());
+    if (dst_attrs != INVALID_FILE_ATTRIBUTES &&
+        (dst_attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+        return false;
+    }
+
+    static std::atomic<uint32_t> s_tmp_seq{ 0 };
+    HANDLE hfile = INVALID_HANDLE_VALUE;
+    std::wstring tmp_w;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        uint32_t seq = s_tmp_seq.fetch_add(1, std::memory_order_relaxed);
+        wchar_t suffix[64]{};
+        std::swprintf(
+            suffix,
+            sizeof(suffix) / sizeof(suffix[0]),
+            L".tmp.%lu.%llu.%u",
+            static_cast<unsigned long>(GetCurrentProcessId()),
+            static_cast<unsigned long long>(GetTickCount64()),
+            static_cast<unsigned int>(seq)
+        );
+        tmp_w = dst_w + suffix;
+        hfile = CreateFileW(
+            tmp_w.c_str(),
+            GENERIC_WRITE,
+            0,
+            nullptr,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr
+        );
+        if (hfile != INVALID_HANDLE_VALUE) {
+            break;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS) {
+            return false;
+        }
+    }
+    if (hfile == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    bool ok = true;
+    const char* ptr = content.data();
+    size_t remaining = content.size();
+    while (remaining > 0) {
+        DWORD chunk = static_cast<DWORD>(std::min<size_t>(remaining, 1024u * 1024u));
+        DWORD written = 0;
+        if (!WriteFile(hfile, ptr, chunk, &written, nullptr) || written == 0) {
+            ok = false;
+            break;
+        }
+        ptr += written;
+        remaining -= written;
+    }
+    if (ok && !FlushFileBuffers(hfile)) {
+        ok = false;
+    }
+    CloseHandle(hfile);
+
+    if (!ok) {
+        DeleteFileW(tmp_w.c_str());
+        return false;
+    }
+
+    if (!MoveFileExW(tmp_w.c_str(), dst_w.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmp_w.c_str());
+        return false;
+    }
+    return true;
 }
 
 std::vector<std::string> split_delim(const std::string& s, char delim) {
@@ -248,7 +365,16 @@ std::string WinConfigManager::default_config_dir() {
         }
     }
 
-    return ".\\LotusKey";
+    PWSTR local_app = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local_app)) && local_app) {
+        std::string base = wide_to_utf8(local_app);
+        CoTaskMemFree(local_app);
+        if (!base.empty()) {
+            return join_path(base, "LotusKey");
+        }
+    }
+
+    return {};
 }
 
 bool WinConfigManager::ensure_directory_recursive(const std::string& dir_utf8) {
@@ -265,7 +391,7 @@ bool WinConfigManager::ensure_directory_recursive(const std::string& dir_utf8) {
 
     DWORD existing = GetFileAttributesW(path.c_str());
     if (existing != INVALID_FILE_ATTRIBUTES) {
-        return (existing & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        return is_safe_directory_no_reparse(path);
     }
 
     size_t start = 0;
@@ -292,8 +418,7 @@ bool WinConfigManager::ensure_directory_recursive(const std::string& dir_utf8) {
         }
     }
 
-    DWORD final_attrs = GetFileAttributesW(path.c_str());
-    return (final_attrs != INVALID_FILE_ATTRIBUTES) && ((final_attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    return is_safe_directory_no_reparse(path);
 }
 
 ToggleShortcut WinConfigManager::parse_toggle_shortcut(const std::string& value) {
@@ -344,6 +469,19 @@ void WinConfigManager::normalize(WinConfig& cfg) {
     if (cfg.restore_key_mode < LOTUS_RESTORE_KEY_ESC || cfg.restore_key_mode > LOTUS_RESTORE_KEY_NONE) {
         cfg.restore_key_mode = LOTUS_RESTORE_KEY_ESC;
     }
+    cfg.macro_trigger_mode = (cfg.macro_trigger_mode == LOTUS_MACRO_TRIGGER_HOTKEY)
+        ? LOTUS_MACRO_TRIGGER_HOTKEY
+        : LOTUS_MACRO_TRIGGER_AUTO;
+    {
+        LotusMacroHotkey parsed{};
+        if (lotus_macro_hotkey_parse(cfg.macro_trigger_key.c_str(), &parsed)) {
+            cfg.macro_trigger_hotkey = parsed;
+            cfg.macro_trigger_key = parsed.canonical;
+        } else {
+            lotus_macro_hotkey_parse("Tab", &cfg.macro_trigger_hotkey);
+            cfg.macro_trigger_key = "Tab";
+        }
+    }
     if (to_lower_ascii(cfg.mode_menu_key) == "none") {
         cfg.mode_menu_key = "None";
     } else {
@@ -364,6 +502,14 @@ void WinConfigManager::normalize(WinConfig& cfg) {
     cfg.excluded_apps.erase(
         std::unique(cfg.excluded_apps.begin(), cfg.excluded_apps.end()),
         cfg.excluded_apps.end());
+
+    for (auto& kv : cfg.special_cases) {
+        if (kv.second.enabled_override < -1) kv.second.enabled_override = -1;
+        if (kv.second.enabled_override > 1) kv.second.enabled_override = 1;
+        if (kv.second.input_method_override < -1 || kv.second.input_method_override > LOTUS_IM_TELEX_VNI) {
+            kv.second.input_method_override = -1;
+        }
+    }
 }
 
 bool WinConfigManager::apply_kv(const std::string& raw_key, const std::string& raw_val, WinConfig& cfg) {
@@ -445,6 +591,18 @@ bool WinConfigManager::apply_kv(const std::string& raw_key, const std::string& r
     }
     if (key == "macro_enabled") {
         cfg.macro_enabled = parse_bool_str(val, cfg.macro_enabled);
+        return true;
+    }
+    if (key == "macro_trigger_mode") {
+        cfg.macro_trigger_mode = lotus_parse_macro_trigger_mode(val.c_str());
+        return true;
+    }
+    if (key == "macro_trigger_key") {
+        LotusMacroHotkey parsed{};
+        if (lotus_macro_hotkey_parse(val.c_str(), &parsed)) {
+            cfg.macro_trigger_hotkey = parsed;
+            cfg.macro_trigger_key = parsed.canonical;
+        }
         return true;
     }
     if (key == "macro_in_off_mode") {
@@ -536,11 +694,29 @@ bool WinConfigManager::apply_kv(const std::string& raw_key, const std::string& r
                 std::string sk = to_lower_ascii(trim_copy(kv.substr(0, eq)));
                 std::string sv = trim_copy(kv.substr(eq + 1));
                 if (sk == "enabled") {
-                    sc.enabled_override = std::atoi(sv.c_str());
+                    std::string svl = to_lower_ascii(sv);
+                    if (svl == "1" || svl == "true" || svl == "yes" || svl == "vi") {
+                        sc.enabled_override = 1;
+                    } else if (svl == "0" || svl == "false" || svl == "no" || svl == "en") {
+                        sc.enabled_override = 0;
+                    } else {
+                        sc.enabled_override = -1;
+                    }
                 } else if (sk == "browser_fix") {
                     sc.browser_fix = parse_bool_str(sv, false);
                 } else if (sk == "force_direct") {
                     sc.force_direct = parse_bool_str(sv, false);
+                } else if (sk == "im") {
+                    std::string svl = to_lower_ascii(sv);
+                    if (svl == "vni" || svl == "1") {
+                        sc.input_method_override = LOTUS_IM_VNI;
+                    } else if (svl == "telex_vni" || svl == "telex+vni" || svl == "hybrid" || svl == "2") {
+                        sc.input_method_override = LOTUS_IM_TELEX_VNI;
+                    } else if (svl == "telex" || svl == "0") {
+                        sc.input_method_override = LOTUS_IM_TELEX;
+                    } else {
+                        sc.input_method_override = -1;
+                    }
                 }
             }
             cfg.special_cases[exe] = sc;
@@ -591,9 +767,24 @@ bool WinConfigManager::save_macros_to_dir(const std::string& dir_utf8, const Lot
     std::string macros_conf = join_path(target_dir, "macros.conf");
     std::ostringstream oss;
     oss << "# LotusKey Macros (key=value)\n";
+    auto sanitize_macro = [](const char* s, bool strip_eq) {
+        std::string out;
+        if (!s) return out;
+        for (size_t i = 0; s[i] != '\0'; ++i) {
+            char ch = s[i];
+            if (ch == '\r' || ch == '\n') continue;
+            if (strip_eq && ch == '=') continue;
+            out.push_back(ch);
+        }
+        return out;
+    };
     for (size_t i = 0; i < macros.count && i < LOTUS_MAX_MACROS; ++i) {
         if (macros.entries[i].key[0] != '\0' && macros.entries[i].val[0] != '\0') {
-            oss << macros.entries[i].key << "=" << macros.entries[i].val << "\n";
+            std::string k = sanitize_macro(macros.entries[i].key, true);
+            std::string v = sanitize_macro(macros.entries[i].val, false);
+            if (!k.empty() && !v.empty()) {
+                oss << k << "=" << v << "\n";
+            }
         }
     }
     return write_text_file_utf8(macros_conf, oss.str());
@@ -617,21 +808,22 @@ bool WinConfigManager::load_from_dir(const std::string& dir_utf8, WinConfig& out
     if (!load_path.empty()) {
         bool read_ok = false;
         std::string text = read_text_file_utf8(load_path, &read_ok);
-        if (read_ok) {
-            std::istringstream iss(text);
-            std::string line;
-            while (std::getline(iss, line)) {
-                if (!line.empty() && line.back() == '\r') {
-                    line.pop_back();
-                }
-                std::string trimmed = trim_copy(line);
-                if (trimmed.empty() || trimmed[0] == '#') continue;
-                size_t eq = trimmed.find('=');
-                if (eq == std::string::npos || eq == 0) continue;
-                std::string k = trimmed.substr(0, eq);
-                std::string v = trimmed.substr(eq + 1);
-                apply_kv(k, v, out_cfg);
+        if (!read_ok) {
+            return false;
+        }
+        std::istringstream iss(text);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
             }
+            std::string trimmed = trim_copy(line);
+            if (trimmed.empty() || trimmed[0] == '#') continue;
+            size_t eq = trimmed.find('=');
+            if (eq == std::string::npos || eq == 0) continue;
+            std::string k = trimmed.substr(0, eq);
+            std::string v = trimmed.substr(eq + 1);
+            apply_kv(k, v, out_cfg);
         }
     } else {
         save_to_dir(target_dir, out_cfg);
@@ -681,6 +873,9 @@ bool WinConfigManager::save_to_dir(const std::string& dir_utf8, const WinConfig&
         special_ss << kv.first << ":enabled=" << kv.second.enabled_override
                    << ",browser_fix=" << (kv.second.browser_fix ? "1" : "0")
                    << ",force_direct=" << (kv.second.force_direct ? "1" : "0");
+        if (kv.second.input_method_override >= 0) {
+            special_ss << ",im=" << lotus_input_method_config_value(kv.second.input_method_override);
+        }
     }
 
     std::ostringstream per_app_ss;
@@ -694,7 +889,7 @@ bool WinConfigManager::save_to_dir(const std::string& dir_utf8, const WinConfig&
     std::ostringstream oss;
     oss << "# LotusKey Windows Configuration\n";
     oss << "ENABLED=\"" << (cfg.enabled ? "true" : "false") << "\"\n";
-    oss << "UI_LANG=\"" << cfg.ui_lang << "\"\n";
+    oss << "UI_LANG=\"" << sanitize_conf_value(cfg.ui_lang) << "\"\n";
     oss << "INPUT_METHOD=\"" << lotus_input_method_config_value(cfg.input_method) << "\"\n";
     oss << "CHARSET=\"" << cfg.charset << "\"\n";
     oss << "GRAMMAR_PROFILE=\"" << (cfg.free_tone_marking ? "sen_flex" : "classic") << "\"\n";
@@ -705,6 +900,8 @@ bool WinConfigManager::save_to_dir(const std::string& dir_utf8, const WinConfig&
     oss << "BRACKET_TRANSFORM=\"" << (cfg.bracket_transform ? "true" : "false") << "\"\n";
     oss << "QUICK_TELEX=\"" << (cfg.quick_telex ? "true" : "false") << "\"\n";
     oss << "MACRO_ENABLED=\"" << (cfg.macro_enabled ? "true" : "false") << "\"\n";
+    oss << "MACRO_TRIGGER_MODE=\"" << lotus_macro_trigger_mode_name(cfg.macro_trigger_mode) << "\"\n";
+    oss << "MACRO_TRIGGER_KEY=\"" << sanitize_conf_value(cfg.macro_trigger_key) << "\"\n";
     oss << "MACRO_IN_OFF_MODE=\"" << (cfg.macro_in_off_mode ? "true" : "false") << "\"\n";
     oss << "AUTO_CAPITALIZE_MACRO=\"" << (cfg.auto_capitalize_macro ? "true" : "false") << "\"\n";
     oss << "PER_APP_REMEMBER=\"" << (cfg.per_app_remember ? "true" : "false") << "\"\n";
@@ -712,10 +909,10 @@ bool WinConfigManager::save_to_dir(const std::string& dir_utf8, const WinConfig&
     oss << "COMPACT_MODE=\"" << (cfg.compact_mode ? "true" : "false") << "\"\n";
     oss << "AUTOSTART=\"" << (cfg.autostart ? "true" : "false") << "\"\n";
     oss << "TOGGLE_KEY=\"" << format_toggle_shortcut(cfg.toggle_shortcut) << "\"\n";
-    oss << "MODE_MENU_KEY=\"" << cfg.mode_menu_key << "\"\n";
+    oss << "MODE_MENU_KEY=\"" << sanitize_conf_value(cfg.mode_menu_key) << "\"\n";
     oss << "RESTORE_KEY=\"" << lotus_restore_key_name(cfg.restore_key_mode) << "\"\n";
-    oss << "ICON_STYLE=\"" << cfg.icon_style << "\"\n";
-    oss << "FLAG_VARIANT=\"" << cfg.flag_variant << "\"\n";
+    oss << "ICON_STYLE=\"" << sanitize_conf_value(cfg.icon_style) << "\"\n";
+    oss << "FLAG_VARIANT=\"" << sanitize_conf_value(cfg.flag_variant) << "\"\n";
     oss << "THEME=\"" << theme_str << "\"\n";
     oss << "ACCENT_SOURCE=\"" << accent_str << "\"\n";
     oss << "ACCENT_CUSTOM_HEX=\"" << hex_buf << "\"\n";
@@ -726,9 +923,9 @@ bool WinConfigManager::save_to_dir(const std::string& dir_utf8, const WinConfig&
     oss << "IME_UWP=\"" << (cfg.ime_uwp ? "true" : "false") << "\"\n";
     oss << "SOUND_ENABLED=\"" << (cfg.sound_enabled ? "true" : "false") << "\"\n";
     oss << "RUN_AS_ADMIN=\"" << (cfg.run_as_admin ? "true" : "false") << "\"\n";
-    oss << "EXCLUDED_APPS=\"" << excluded_ss.str() << "\"\n";
-    oss << "SPECIAL_CASES=\"" << special_ss.str() << "\"\n";
-    oss << "PER_APP_STATES=\"" << per_app_ss.str() << "\"\n";
+    oss << "EXCLUDED_APPS=\"" << sanitize_conf_value(excluded_ss.str()) << "\"\n";
+    oss << "SPECIAL_CASES=\"" << sanitize_conf_value(special_ss.str()) << "\"\n";
+    oss << "PER_APP_STATES=\"" << sanitize_conf_value(per_app_ss.str()) << "\"\n";
 
     std::string conf_path = join_path(target_dir, "lotuskey.conf");
     return write_text_file_utf8(conf_path, oss.str());

@@ -524,6 +524,123 @@ void test_sound_synthesis_and_guards() {
     expect_true("WinSound shutdown completes cleanly", true);
 }
 
+void test_browser_fix_decoupling_transient_and_atomic_config() {
+    std::printf("\n--- Test 7: Browser Fix Decoupling, Transient Exe & Atomic Config Save ---\n");
+
+    // 1. Auto-detected Chromium browsers without explicit rule must NOT get browser_fix=true
+    IntegratedHarness h;
+    h.base_cfg.ime_browser = true;
+    h.base_cfg.auto_disable_url_bar = false;
+    h.tracker.apply_config(h.base_cfg);
+    h.switch_app("msedge.exe", "Chrome_WidgetWin_1", "Chrome_RenderWidgetHostHWND");
+    WinConfig eff_edge = h.tracker.build_effective_config(h.base_cfg);
+    auto it_edge = eff_edge.special_cases.find("msedge.exe");
+    expect_true("Detected msedge.exe with ime_browser=true does NOT enable browser_fix",
+                it_edge == eff_edge.special_cases.end() || !it_edge->second.browser_fix);
+
+    // Explicit AppSpecialCase browser_fix=true DOES populate browser_fix=true
+    h.base_cfg.special_cases["custom_browser.exe"].browser_fix = true;
+    h.tracker.apply_config(h.base_cfg);
+    h.switch_app("custom_browser.exe", "Chrome_WidgetWin_1", "Chrome_OmniboxView");
+    WinConfig eff_custom = h.tracker.build_effective_config(h.base_cfg);
+    auto it_custom = eff_custom.special_cases.find("custom_browser.exe");
+    expect_true("Explicit AppSpecialCase browser_fix sets special_cases browser_fix",
+                it_custom != eff_custom.special_cases.end() && it_custom->second.browser_fix);
+
+    // 2. Transient system processes never pollute per_app_states
+    expect_true("is_transient_system_process('lockapp.exe') is true",
+                AppTracker::is_transient_system_process("lockapp.exe"));
+    expect_true("is_transient_system_process('searchhost.exe') is true",
+                AppTracker::is_transient_system_process("searchhost.exe"));
+    expect_true("is_transient_system_process('lotuskey.exe') is true",
+                AppTracker::is_transient_system_process("lotuskey.exe"));
+    expect_true("is_transient_system_process('notepad.exe') is false",
+                !AppTracker::is_transient_system_process("notepad.exe"));
+
+    h.switch_app("LockApp.exe", "Windows.UI.Core.CoreWindow", "");
+    const auto states = h.tracker.export_per_app_states();
+    expect_true("Transient lockapp.exe excluded from per_app_states",
+                states.find("lockapp.exe") == states.end());
+
+    // 3. Atomic config save roundtrip leaves no .tmp file
+    wchar_t tmp_root[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmp_root);
+    char tmp_utf8[MAX_PATH * 4]{};
+    WideCharToMultiByte(CP_UTF8, 0, tmp_root, -1, tmp_utf8, sizeof(tmp_utf8), nullptr, nullptr);
+    std::string dir(tmp_utf8);
+    if (!dir.empty() && dir.back() != '\\') dir.push_back('\\');
+    dir += "lotus_atomic_cfg_" + std::to_string(GetTickCount64());
+    CreateDirectoryA(dir.c_str(), nullptr);
+
+    WinConfig save_cfg = WinConfigManager::default_config();
+    save_cfg.quick_telex = true;
+    save_cfg.auto_disable_url_bar = false;
+    save_cfg.macro_trigger_mode = LOTUS_MACRO_TRIGGER_HOTKEY;
+    save_cfg.macro_trigger_key = "Alt + e";
+    WinConfigManager::normalize(save_cfg);
+    expect_true("Normalized macro_trigger_key is canonical 'Alt+E'",
+                save_cfg.macro_trigger_key == "Alt+E" &&
+                save_cfg.macro_trigger_hotkey.mods == LOTUS_MOD_ALT &&
+                save_cfg.macro_trigger_hotkey.vk_code == 'E');
+    expect_true("Atomic WinConfigManager::save_to_dir succeeds",
+                WinConfigManager::save_to_dir(dir, save_cfg));
+
+    WinConfig load_cfg{};
+    expect_true("Atomic WinConfigManager::load_from_dir succeeds",
+                WinConfigManager::load_from_dir(dir, load_cfg));
+    expect_true("Loaded quick_telex & auto_disable_url_bar match saved",
+                load_cfg.quick_telex && !load_cfg.auto_disable_url_bar);
+    expect_true("Loaded macro_trigger_mode=hotkey and key='Alt+E'",
+                load_cfg.macro_trigger_mode == LOTUS_MACRO_TRIGGER_HOTKEY &&
+                load_cfg.macro_trigger_key == "Alt+E" &&
+                load_cfg.macro_trigger_hotkey.vk_code == 'E');
+
+    // Invalid key falls back cleanly to Tab
+    load_cfg.macro_trigger_key = "Alt+F4";
+    WinConfigManager::normalize(load_cfg);
+    expect_true("Blocked OS hotkey falls back to 'Tab'",
+                load_cfg.macro_trigger_key == "Tab" &&
+                load_cfg.macro_trigger_hotkey.vk_code == 0x09u &&
+                load_cfg.macro_trigger_hotkey.mods == 0u);
+
+    std::string tmp_probe = dir + "\\lotuskey.conf.tmp";
+    expect_true("No leftover lotuskey.conf.tmp after atomic save",
+                GetFileAttributesA(tmp_probe.c_str()) == INVALID_FILE_ATTRIBUTES);
+    DeleteFileA((dir + "\\lotuskey.conf").c_str());
+    RemoveDirectoryA(dir.c_str());
+}
+
+void test_qrst_autostart_xml_and_scope() {
+    std::printf("\n--- Test 8: User-Scoped Task Name & Build Task XML Security ---\n");
+
+    std::string scoped = AutostartWin::user_scoped_task_name("LotusKey_Autostart");
+    expect_true("user_scoped_task_name starts with LotusKey_Autostart_",
+                scoped.rfind("LotusKey_Autostart_", 0) == 0 && scoped.size() > 20);
+    expect_true("user_scoped_task_name is deterministic",
+                scoped == AutostartWin::user_scoped_task_name("LotusKey_Autostart"));
+
+    std::string xml = AutostartWin::build_task_xml(
+        "C:\\Program Files\\Lotus & \"Key\"\\<LotusKey>.exe",
+        true,
+        true,
+        "CORP\\user&<1>"
+    );
+    expect_true("build_task_xml sets DisallowStartIfOnBatteries=false",
+                xml.find("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>") != std::string::npos);
+    expect_true("build_task_xml sets StopIfGoingOnBatteries=false",
+                xml.find("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>") != std::string::npos);
+    expect_true("build_task_xml sets ExecutionTimeLimit=PT0S",
+                xml.find("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>") != std::string::npos);
+    expect_true("build_task_xml sets MultipleInstancesPolicy=IgnoreNew",
+                xml.find("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>") != std::string::npos);
+    expect_true("build_task_xml sets HighestAvailable run level for admin",
+                xml.find("<RunLevel>HighestAvailable</RunLevel>") != std::string::npos);
+    expect_true("build_task_xml XML-escapes command & userId",
+                xml.find("&amp;") != std::string::npos &&
+                xml.find("&lt;LotusKey&gt;.exe") != std::string::npos &&
+                xml.find("CORP\\user&amp;&lt;1&gt;") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -536,6 +653,8 @@ int main() {
     test_special_cases_and_uwp_browser();
     test_autostart_and_admin();
     test_sound_synthesis_and_guards();
+    test_browser_fix_decoupling_transient_and_atomic_config();
+    test_qrst_autostart_xml_and_scope();
 
     std::printf("\n=== Summary: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail > 0 ? 1 : 0;

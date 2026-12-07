@@ -865,14 +865,18 @@ TrayIconCache::~TrayIconCache() {
 
 void TrayIconCache::clear() {
     for (auto& kv : cache_) {
-        if (kv.second) {
-            DestroyIcon(kv.second);
+        if (kv.second.icon) {
+            DestroyIcon(kv.second.icon);
         }
     }
     cache_.clear();
+    lru_clock_ = 0;
+    last_icon_ = nullptr;
 }
 
 HICON TrayIconCache::get_or_create(const TrayIconSpec& spec) {
+    static constexpr size_t kMaxTrayCacheEntries = 64;
+
     CacheKey key;
     key.style = static_cast<int>(spec.style);
     key.enabled = spec.enabled;
@@ -884,13 +888,31 @@ HICON TrayIconCache::get_or_create(const TrayIconSpec& spec) {
     key.accent_text_rgb = spec.tint_badge_icon ? spec.accent_text_rgb : 0;
 
     auto it = cache_.find(key);
-    if (it != cache_.end() && it->second != nullptr) {
-        return it->second;
+    if (it != cache_.end() && it->second.icon != nullptr) {
+        it->second.last_used = ++lru_clock_;
+        last_icon_ = it->second.icon;
+        return it->second.icon;
     }
 
     HICON created = render_tray_icon(spec);
     if (created) {
-        cache_[key] = created;
+        while (cache_.size() >= kMaxTrayCacheEntries) {
+            auto lru_it = cache_.begin();
+            for (auto scan = std::next(lru_it); scan != cache_.end(); ++scan) {
+                if (scan->second.last_used < lru_it->second.last_used) {
+                    lru_it = scan;
+                }
+            }
+            if (lru_it->second.icon) {
+                DestroyIcon(lru_it->second.icon);
+            }
+            if (lru_it->second.icon == last_icon_) {
+                last_icon_ = nullptr;
+            }
+            cache_.erase(lru_it);
+        }
+        cache_[key] = CacheEntry{ created, ++lru_clock_ };
+        last_icon_ = created;
     }
     return created;
 }

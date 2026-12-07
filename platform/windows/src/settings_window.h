@@ -19,6 +19,7 @@
 #include "lotus_strings.h"
 #include "lotus_theme.h"
 #include "tray_icons.h"
+#include "ui_a11y_win.h"
 #include "ui_theme_win.h"
 #include "win_config.h"
 
@@ -91,10 +92,21 @@ enum class SettingsItemId {
 
     // Tab 2: Macros
     OptMacroEnable,
+    MacroModeAuto,
+    MacroModeHotkey,
+    MacroHotkeyRecorder,
+    BtnMacroHotkeyReset,
+    MacroPresetTab,
+    MacroPresetCtrlSpace,
+    MacroPresetShiftSpace,
+    MacroPresetAltSpace,
+    MacroPresetF2,
     OptMacroCap,
     OptMacroOff,
     BtnMacroAdd,
     BtnMacroDel,
+    BtnMacroImport,
+    BtnMacroExport,
     MacroRow,
 
     // Tab 3: Apps
@@ -142,7 +154,8 @@ enum class SettingsItemKind {
     ActionButton = 6,
     ListRow = 7,
     ColorSwatch = 8,
-    StatusToggle = 9
+    StatusToggle = 9,
+    HotkeyRecorder = 10
 };
 
 enum class SettingsEditId {
@@ -176,6 +189,7 @@ struct SettingsEditPlacement {
     RECT frame_rect{};
     RECT edit_rect{};
     bool visible = false;
+    bool enabled = true;
     std::wstring cue_text;
 };
 
@@ -193,11 +207,17 @@ struct SettingsLayout {
     RECT tab_strip_rect{};
     RECT macro_list_rect{};
     RECT macro_error_rect{};
+    RECT macro_hotkey_hint_rect{};
     RECT excluded_list_rect{};
     RECT special_list_rect{};
     RECT icon_pair_system_rect{};
     RECT accent_swatch_rect{};
     RECT footer_rect{};
+
+    std::wstring macro_hotkey_hint_text;
+    bool macro_hotkey_is_error = false;
+    bool macro_hotkey_is_warn = false;
+    bool macro_hotkey_recording = false;
 
     std::vector<int> divider_ys;
     std::vector<RECT> segmented_tracks;
@@ -210,6 +230,7 @@ struct SettingsLayout {
 struct SettingsCallbacks {
     std::function<void(const WinConfig& updated_cfg, bool toggled_enabled, bool autostart_changed)> on_config_changed;
     std::function<void(const LotusMacroTable& updated_macros)> on_macros_changed;
+    std::function<void(bool recording)> on_macro_recording_changed;
     std::function<void()> on_open_converter;
     std::function<void(const WinConfig& reset_cfg)> on_reset_defaults;
 };
@@ -228,7 +249,12 @@ SettingsLayout compute_settings_layout(
     int selected_excluded_idx,
     int selected_special_idx,
     const std::wstring& macro_error_msg,
-    UINT dpi
+    UINT dpi,
+    bool macro_hotkey_recording = false,
+    const std::wstring& macro_hotkey_preview = L"",
+    const std::wstring& macro_hotkey_feedback = L"",
+    bool macro_hotkey_is_error = false,
+    bool macro_hotkey_is_warn = false
 );
 
 int hit_test_settings(const SettingsLayout& layout, POINT client_pt);
@@ -268,7 +294,7 @@ public:
         const LotusThemeTokens& app_tokens,
         const LotusThemeTokens& tray_tokens
     );
-    void set_dpi(UINT dpi);
+    void set_dpi(UINT dpi, const RECT* suggested_rect = nullptr);
 
     // State & test helpers
     void set_expanded(bool expanded);
@@ -279,12 +305,19 @@ public:
     const LotusMacroTable& macros() const { return macros_; }
     const SettingsLayout& current_layout() const { return layout_; }
     const std::wstring& macro_error() const { return macro_error_; }
+    bool is_macro_hotkey_recording() const { return macro_hotkey_recording_; }
+    const std::wstring& macro_hotkey_preview() const { return macro_hotkey_preview_; }
+    const std::wstring& macro_hotkey_feedback() const { return macro_hotkey_feedback_; }
+    bool is_macro_hotkey_error() const { return macro_hotkey_is_error_; }
+    bool is_macro_hotkey_warn() const { return macro_hotkey_is_warn_; }
     HWND hwnd() const { return hwnd_; }
 
     /// Programmatic click / input helpers for UI actions and unit testing.
     bool click_item_by_id(SettingsItemId id);
     bool add_or_update_macro(const std::string& raw_key_utf8, const std::string& raw_val_utf8);
     bool delete_selected_macro();
+    bool import_macros_from_file(const std::string& path_utf8);
+    bool export_macros_to_file(const std::string& path_utf8) const;
     bool add_excluded_app(const std::string& raw_exe_utf8);
     bool delete_selected_excluded_app();
     bool add_special_case(const std::string& raw_spec_utf8);
@@ -300,25 +333,43 @@ private:
     void update_edit_styles_and_fonts();
     void sync_edit_placements_and_cues();
     void sync_hex_edit_from_config();
+    void recompute_layout_only();
     void rebuild_layout_and_resize();
     void apply_chrome();
-    void paint(HDC target_dc);
+    void paint(HDC target_dc, const RECT* dirty_rect = nullptr);
 
     void persist_and_notify_config(bool toggled_enabled, bool autostart_changed);
     void persist_and_notify_macros();
     void activate_item(const SettingsItemRect& item);
     void open_dropdown_for_item(SettingsItemId id);
     void open_accent_color_picker();
+    void open_macro_import_dialog();
+    void open_macro_export_dialog();
+    void move_focus(int delta);
+    void cycle_focus_tab(int delta);
     void handle_edit_change(int ctrl_id);
     std::string get_edit_utf8(HWND edit) const;
     void set_edit_utf8(HWND edit, const std::string& utf8);
+    void set_macro_hotkey_recording(bool recording);
+    void cancel_macro_hotkey_recording(bool sync_warning = true);
+    void sync_macro_hotkey_warning_from_config();
+    void apply_macro_hotkey_preset(const char* preset_canonical);
+    bool handle_macro_hotkey_keydown(WPARAM wParam, LPARAM lParam);
+    bool handle_macro_hotkey_keyup(WPARAM wParam, LPARAM lParam);
 
     GdiplusSession gdiplus_;
+    UiFontCache font_cache_;
+    UiOffscreenBuffer backbuffer_;
+    LotusAccessibleWindowSlot a11y_slot_;
     HINSTANCE hinstance_ = nullptr;
     HWND owner_hwnd_ = nullptr;
     HWND hwnd_ = nullptr;
     HFONT edit_font_ = nullptr;
     HBRUSH edit_bg_brush_ = nullptr;
+    UINT last_edit_font_dpi_ = 0;
+    uint32_t last_edit_bg_rgb_ = 0;
+    bool last_edit_dark_ = false;
+    bool has_last_edit_style_ = false;
     HWND edit_ctrls_[6]{};
     WNDPROC orig_edit_procs_[6]{};
 
@@ -342,8 +393,17 @@ private:
     int selected_excluded_idx_ = -1;
     int selected_special_idx_ = -1;
     std::wstring macro_error_;
+    bool macro_hotkey_recording_ = false;
+    std::wstring macro_hotkey_preview_;
+    std::wstring macro_hotkey_feedback_;
+    bool macro_hotkey_is_error_ = false;
+    bool macro_hotkey_is_warn_ = false;
 
     int hovered_idx_ = -1;
+    int focused_idx_ = -1;
+    int pressed_idx_ = -1;
+    bool has_press_down_ = false;
+    int drag_scroll_target_ = 0; // 0=none, 1=macro, 2=excluded, 3=special
     SettingsItemId open_dropdown_id_ = SettingsItemId::None;
     bool mouse_tracking_ = false;
     bool suppress_edit_events_ = false;

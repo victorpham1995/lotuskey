@@ -37,13 +37,32 @@ constexpr WORD kOrdinalFlushMenuThemes        = 136;
 
 constexpr wchar_t kDropdownClassName[] = L"LotusKeyThemeDropdownPopup_v1";
 
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800u
+#endif
+
+HMODULE load_system32_dll_local(const wchar_t* dll_name) {
+    if (!dll_name || dll_name[0] == L'\0') return nullptr;
+    if (HMODULE loaded = GetModuleHandleW(dll_name)) return loaded;
+    if (HMODULE mod = LoadLibraryExW(dll_name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        return mod;
+    }
+    wchar_t sys_dir[MAX_PATH]{};
+    UINT len = GetSystemDirectoryW(sys_dir, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        std::wstring full = std::wstring(sys_dir, len) + L"\\" + dll_name;
+        return LoadLibraryW(full.c_str());
+    }
+    return nullptr;
+}
+
 HMODULE get_uxtheme_module() {
-    static HMODULE mod = LoadLibraryW(L"uxtheme.dll");
+    static HMODULE mod = load_system32_dll_local(L"uxtheme.dll");
     return mod;
 }
 
 HMODULE get_dwmapi_module() {
-    static HMODULE mod = LoadLibraryW(L"dwmapi.dll");
+    static HMODULE mod = load_system32_dll_local(L"dwmapi.dll");
     return mod;
 }
 
@@ -124,8 +143,7 @@ UINT query_window_dpi(HWND hwnd) {
 UINT query_point_dpi(POINT pt) {
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     if (mon) {
-        HMODULE shcore = GetModuleHandleW(L"shcore.dll");
-        if (!shcore) shcore = LoadLibraryW(L"shcore.dll");
+        HMODULE shcore = load_system32_dll_local(L"shcore.dll");
         if (shcore) {
             using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
             auto fn = reinterpret_cast<GetDpiForMonitorFn>(
@@ -287,6 +305,11 @@ DwmApplyResult apply_adaptive_window_chrome(
             reinterpret_cast<void*>(GetProcAddress(dwmapi, "DwmSetWindowAttribute"))
         );
         if (set_attr) {
+            HIGHCONTRASTW hc{};
+            hc.cbSize = sizeof(hc);
+            const bool is_hc = (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) != FALSE) &&
+                               ((hc.dwFlags & HCF_HIGHCONTRASTON) != 0u);
+
             BOOL dark = tokens.is_dark ? TRUE : FALSE;
             if (SUCCEEDED(set_attr(hwnd, kDwmwaUseImmersiveDarkMode, &dark, sizeof(dark))) ||
                 SUCCEEDED(set_attr(hwnd, kDwmwaUseImmersiveDarkModeOld, &dark, sizeof(dark)))) {
@@ -298,14 +321,17 @@ DwmApplyResult apply_adaptive_window_chrome(
                 res.corner_applied = true;
             }
 
-            uint32_t border_rgb = lotus_theme_alpha_blend(tokens.border_strong_rgba, tokens.bg_window);
-            COLORREF border_cref = lotus_theme_to_colorref(border_rgb);
+            COLORREF border_cref = 0xFFFFFFFFu;
+            if (!is_hc) {
+                uint32_t border_rgb = lotus_theme_alpha_blend(tokens.border_strong_rgba, tokens.bg_window);
+                border_cref = lotus_theme_to_colorref(border_rgb);
+            }
             if (SUCCEEDED(set_attr(hwnd, kDwmwaBorderColor, &border_cref, sizeof(border_cref)))) {
                 res.border_applied = true;
             }
 
             DWORD backdrop = kDwmsbtNone;
-            if (theme_cfg.surface_style != LOTUS_SURFACE_SOLID) {
+            if (!is_hc && theme_cfg.surface_style != LOTUS_SURFACE_SOLID) {
                 if (preferred_backdrop == WindowBackdropKind::MainWindowMica) {
                     backdrop = kDwmsbtMainWindow;
                 } else if (preferred_backdrop == WindowBackdropKind::TransientAcrylic) {
@@ -339,6 +365,11 @@ DwmApplyResult apply_adaptive_window_chrome(
     } else if (res.corner_applied && fallback_corner_radius_px > 0) {
         SetWindowRgn(hwnd, nullptr, FALSE);
     }
+
+    SetWindowPos(
+        hwnd, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+    );
 
     return res;
 }
@@ -694,7 +725,7 @@ void draw_toggle_switch_row(
         g.DrawPath(&fpen, &fpath);
     }
 
-    const float pad = hovered ? 6.0f : 2.0f;
+    const float pad = 6.0f;
     const float sw_h = std::min(switch_h, std::max(14.0f, h - 4.0f));
     const float sw_w = std::max(sw_h * 1.65f, switch_w);
     const int sw_left = static_cast<int>(x + w - pad - sw_w);
@@ -1219,9 +1250,166 @@ void draw_status_badge(
     g.DrawString(text.c_str(), -1, &font, trc, &fmt, &txt);
 }
 
+void draw_list_scrollbar_thumb(
+    Gdiplus::Graphics& g,
+    const RECT& list_rc,
+    int total_items,
+    int visible_rows,
+    int scroll_offset,
+    const LotusThemeTokens& tokens,
+    UINT dpi
+) {
+    if (total_items <= visible_rows || visible_rows <= 0) return;
+
+    const int pad = ui_scale_dip(3, dpi);
+    const float track_h = static_cast<float>((list_rc.bottom - list_rc.top) - pad * 2);
+    if (track_h <= 8.0f) return;
+
+    const float thumb_w = static_cast<float>(std::max(3, ui_scale_dip(3, dpi)));
+    const float min_thumb_h = static_cast<float>(ui_scale_dip(16, dpi));
+    const float raw_thumb_h = track_h * (static_cast<float>(visible_rows) / static_cast<float>(total_items));
+    const float thumb_h = std::min(track_h, std::max(min_thumb_h, raw_thumb_h));
+
+    const int max_scroll = std::max(1, total_items - visible_rows);
+    const int clamped_scroll = std::max(0, std::min(scroll_offset, max_scroll));
+    const float ratio = static_cast<float>(clamped_scroll) / static_cast<float>(max_scroll);
+
+    const float tx = static_cast<float>(list_rc.right - pad) - thumb_w;
+    const float ty = static_cast<float>(list_rc.top + pad) + ratio * (track_h - thumb_h);
+
+    Gdiplus::GraphicsPath thumb_path;
+    add_rounded_rect_path(thumb_path, tx, ty, thumb_w, thumb_h, thumb_w * 0.5f);
+    Gdiplus::SolidBrush tb(to_gdip(theme_muted_text_rgb(tokens), tokens.is_dark ? 140 : 120));
+    g.FillPath(&tb, &thumb_path);
+}
+
+void invalidate_item_transition(HWND hwnd, const RECT* old_rc, const RECT* new_rc, int pad_px) {
+    if (!hwnd) return;
+    if (old_rc && old_rc->right > old_rc->left && old_rc->bottom > old_rc->top) {
+        RECT r{ old_rc->left - pad_px, old_rc->top - pad_px, old_rc->right + pad_px, old_rc->bottom + pad_px };
+        InvalidateRect(hwnd, &r, FALSE);
+    }
+    if (new_rc && new_rc->right > new_rc->left && new_rc->bottom > new_rc->top) {
+        RECT r{ new_rc->left - pad_px, new_rc->top - pad_px, new_rc->right + pad_px, new_rc->bottom + pad_px };
+        InvalidateRect(hwnd, &r, FALSE);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UiOffscreenBuffer & UiFontCache
+// ---------------------------------------------------------------------------
+
+UiOffscreenBuffer::~UiOffscreenBuffer() {
+    release();
+}
+
+void UiOffscreenBuffer::release() {
+    if (mem_dc_) {
+        if (old_bmp_) {
+            SelectObject(mem_dc_, old_bmp_);
+            old_bmp_ = nullptr;
+        }
+        if (bmp_) {
+            DeleteObject(bmp_);
+            bmp_ = nullptr;
+        }
+        DeleteDC(mem_dc_);
+        mem_dc_ = nullptr;
+    } else if (bmp_) {
+        DeleteObject(bmp_);
+        bmp_ = nullptr;
+    }
+    width_ = 0;
+    height_ = 0;
+    needs_full_clear_ = true;
+}
+
+HDC UiOffscreenBuffer::begin_paint(HDC target_dc, int width, int height) {
+    if (!target_dc || width <= 0 || height <= 0) return nullptr;
+    if (mem_dc_ && bmp_ && width_ == width && height_ == height) {
+        return mem_dc_;
+    }
+
+    release();
+    mem_dc_ = CreateCompatibleDC(target_dc);
+    if (!mem_dc_) return nullptr;
+    bmp_ = CreateCompatibleBitmap(target_dc, width, height);
+    if (!bmp_) {
+        DeleteDC(mem_dc_);
+        mem_dc_ = nullptr;
+        return nullptr;
+    }
+    old_bmp_ = SelectObject(mem_dc_, bmp_);
+    width_ = width;
+    height_ = height;
+    needs_full_clear_ = true;
+    return mem_dc_;
+}
+
+void UiOffscreenBuffer::blit(HDC target_dc, int width, int height, const RECT* dirty_rect) const {
+    if (!target_dc || !mem_dc_ || width <= 0 || height <= 0) return;
+    if (dirty_rect && dirty_rect->right > dirty_rect->left && dirty_rect->bottom > dirty_rect->top) {
+        const int x = (dirty_rect->left > 0) ? dirty_rect->left : 0;
+        const int y = (dirty_rect->top > 0) ? dirty_rect->top : 0;
+        const int r = (dirty_rect->right < width) ? dirty_rect->right : width;
+        const int b = (dirty_rect->bottom < height) ? dirty_rect->bottom : height;
+        if (r > x && b > y) {
+            BitBlt(target_dc, x, y, r - x, b - y, mem_dc_, x, y, SRCCOPY);
+            return;
+        }
+    }
+    BitBlt(target_dc, 0, 0, width, height, mem_dc_, 0, 0, SRCCOPY);
+}
+
+UiFontCache::~UiFontCache() {
+    release();
+}
+
+void UiFontCache::release() {
+    kbd_.reset();
+    sm_b_.reset();
+    sm_.reset();
+    bold_.reset();
+    reg_.reset();
+    title_.reset();
+    family_.reset();
+    dpi_ = 0;
+}
+
+bool UiFontCache::ensure(UINT dpi) {
+    UINT eff = (dpi >= 96) ? dpi : 96;
+    if (family_ && title_ && reg_ && bold_ && sm_ && sm_b_ && kbd_ && dpi_ == eff) {
+        return true;
+    }
+    release();
+
+    family_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+    if (!family_ || family_->GetLastStatus() != Gdiplus::Ok) {
+        const Gdiplus::FontFamily* generic_sans = Gdiplus::FontFamily::GenericSansSerif();
+        family_.reset(generic_sans ? generic_sans->Clone() : nullptr);
+    }
+    const float px_title = static_cast<float>(ui_scale_dip(14, eff));
+    const float px_reg = static_cast<float>(ui_scale_dip(12, eff));
+    const float px_sm = static_cast<float>(ui_scale_dip(11, eff));
+    const float px_kbd = static_cast<float>(ui_scale_dip(10, eff));
+
+    title_ = std::make_unique<Gdiplus::Font>(family_.get(), px_title, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    reg_   = std::make_unique<Gdiplus::Font>(family_.get(), px_reg, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    bold_  = std::make_unique<Gdiplus::Font>(family_.get(), px_reg, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    sm_    = std::make_unique<Gdiplus::Font>(family_.get(), px_sm, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    sm_b_  = std::make_unique<Gdiplus::Font>(family_.get(), px_sm, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    kbd_   = std::make_unique<Gdiplus::Font>(family_.get(), px_kbd, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    dpi_ = eff;
+    return true;
+}
+
+UiFontCache::UiFontCache() = default;
+
 // ---------------------------------------------------------------------------
 // ThemeDropdownPopup
 // ---------------------------------------------------------------------------
+
+ThemeDropdownPopup::ThemeDropdownPopup() = default;
 
 ThemeDropdownPopup::~ThemeDropdownPopup() {
     dismiss();
@@ -1319,6 +1507,7 @@ void ThemeDropdownPopup::show(
 }
 
 void ThemeDropdownPopup::dismiss() {
+    a11y_slot_.detach();
     if (hwnd_) {
         HWND w = hwnd_;
         hwnd_ = nullptr;
@@ -1329,6 +1518,8 @@ void ThemeDropdownPopup::dismiss() {
             cb();
         }
     }
+    backbuffer_.release();
+    font_cache_.release();
     mouse_tracking_ = false;
 }
 
@@ -1361,14 +1552,9 @@ void ThemeDropdownPopup::paint(HDC target_dc) {
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    HDC mem_dc = CreateCompatibleDC(target_dc);
+    HDC mem_dc = backbuffer_.begin_paint(target_dc, w, h);
     if (!mem_dc) return;
-    HBITMAP bmp = CreateCompatibleBitmap(target_dc, w, h);
-    if (!bmp) {
-        DeleteDC(mem_dc);
-        return;
-    }
-    HGDIOBJ old = SelectObject(mem_dc, bmp);
+    font_cache_.ensure(dpi_);
 
     {
         Gdiplus::Graphics g(mem_dc);
@@ -1383,10 +1569,8 @@ void ThemeDropdownPopup::paint(HDC target_dc) {
         Gdiplus::Pen border_pen(to_gdip(border_rgb), 1.0f);
         g.DrawRectangle(&border_pen, 0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
 
-        Gdiplus::FontFamily ff(L"Segoe UI");
-        const float px = static_cast<float>(ui_scale_dip(12, dpi_));
-        Gdiplus::Font font_reg(&ff, px, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        Gdiplus::Font font_bold(&ff, px, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+        const Gdiplus::Font& font_reg = font_cache_.reg();
+        const Gdiplus::Font& font_bold = font_cache_.bold();
 
         Gdiplus::StringFormat fmt;
         fmt.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -1440,10 +1624,7 @@ void ThemeDropdownPopup::paint(HDC target_dc) {
         }
     }
 
-    BitBlt(target_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-    SelectObject(mem_dc, old);
-    DeleteObject(bmp);
-    DeleteDC(mem_dc);
+    backbuffer_.blit(target_dc, w, h);
 }
 
 LRESULT CALLBACK ThemeDropdownPopup::window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1463,6 +1644,33 @@ LRESULT ThemeDropdownPopup::handle_message(UINT msg, WPARAM wParam, LPARAM lPara
     switch (msg) {
         case WM_ERASEBKGND:
             return 1;
+
+        case WM_GETOBJECT:
+            return a11y_slot_.handle_wm_getobject(hwnd_, wParam, lParam, [this]() {
+                AccessibleWindowHost host;
+                host.window_name = L"Options";
+                for (size_t i = 0; i < items_.size(); ++i) {
+                    const auto& it = items_[i];
+                    AccessibleItemInfo ai;
+                    int iy = pad_px_ + static_cast<int>(i) * row_h_px_;
+                    ai.client_rect = RECT{ pad_px_, iy, width_px_ - pad_px_, iy + row_h_px_ };
+                    ai.name = it.label;
+                    ai.role = ROLE_SYSTEM_LISTITEM;
+                    if (it.selected) ai.state |= STATE_SYSTEM_SELECTED;
+                    if (static_cast<int>(i) == focused_idx_) {
+                        ai.state |= STATE_SYSTEM_FOCUSED;
+                        host.focused_child_index = static_cast<int>(host.items.size());
+                    }
+                    host.items.push_back(std::move(ai));
+                }
+                host.on_do_default_action = [this](int child_idx) {
+                    if (!hwnd_ || !IsWindow(hwnd_) || !IsWindowVisible(hwnd_)) return;
+                    if (child_idx >= 0 && static_cast<size_t>(child_idx) < items_.size()) {
+                        select_index(child_idx);
+                    }
+                };
+                return host;
+            });
 
         case WM_PAINT: {
             PAINTSTRUCT ps{};
@@ -1487,8 +1695,15 @@ LRESULT ThemeDropdownPopup::handle_message(UINT msg, WPARAM wParam, LPARAM lPara
             POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             int idx = hit_test_client(pt);
             if (idx != hovered_idx_) {
+                auto item_rc = [&](int i) -> RECT {
+                    if (i < 0 || static_cast<size_t>(i) >= items_.size()) return RECT{};
+                    int iy = pad_px_ + i * row_h_px_;
+                    return RECT{ pad_px_, iy, width_px_ - pad_px_, iy + row_h_px_ };
+                };
+                RECT old_r = item_rc(hovered_idx_);
+                RECT new_r = item_rc(idx);
                 hovered_idx_ = idx;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, &old_r, &new_r);
             }
             return 0;
         }
@@ -1496,8 +1711,10 @@ LRESULT ThemeDropdownPopup::handle_message(UINT msg, WPARAM wParam, LPARAM lPara
         case WM_MOUSELEAVE:
             mouse_tracking_ = false;
             if (hovered_idx_ != -1) {
+                int iy = pad_px_ + hovered_idx_ * row_h_px_;
+                RECT old_r{ pad_px_, iy, width_px_ - pad_px_, iy + row_h_px_ };
                 hovered_idx_ = -1;
-                InvalidateRect(hwnd_, nullptr, FALSE);
+                invalidate_item_transition(hwnd_, &old_r, nullptr);
             }
             return 0;
 
@@ -1520,11 +1737,13 @@ LRESULT ThemeDropdownPopup::handle_message(UINT msg, WPARAM wParam, LPARAM lPara
             }
             if (wParam == VK_DOWN && n > 0) {
                 focused_idx_ = (focused_idx_ + 1 + n) % n;
+                NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, static_cast<LONG>(focused_idx_ + 1));
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 return 0;
             }
             if (wParam == VK_UP && n > 0) {
                 focused_idx_ = (focused_idx_ - 1 + n) % n;
+                NotifyWinEvent(EVENT_OBJECT_FOCUS, hwnd_, OBJID_CLIENT, static_cast<LONG>(focused_idx_ + 1));
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 return 0;
             }
@@ -1535,6 +1754,12 @@ LRESULT ThemeDropdownPopup::handle_message(UINT msg, WPARAM wParam, LPARAM lPara
             break;
         }
 
+        case WM_CHAR:
+            if (wParam == VK_TAB || wParam == VK_ESCAPE || wParam == VK_RETURN) {
+                return 0;
+            }
+            break;
+
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE && !suppressing_deactivate_) {
                 if (GetTickCount64() - open_tick_ > 60) {
@@ -1543,7 +1768,56 @@ LRESULT ThemeDropdownPopup::handle_message(UINT msg, WPARAM wParam, LPARAM lPara
             }
             return 0;
 
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
+        case WM_SETTINGCHANGE:
+            if (msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE || is_system_theme_change_msg(msg, lParam) ||
+                (lParam != 0 && _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"Accessibility") == 0)) {
+                lotus_theme_invalidate_win_os_cache();
+                lotus_theme_resolve_from_config(&theme_cfg_, false, &tokens_);
+                apply_adaptive_window_chrome(
+                    hwnd_,
+                    tokens_,
+                    theme_cfg_,
+                    WindowBackdropKind::TransientAcrylic,
+                    ui_scale_dip(kWindowOuterRadiusDip, dpi_)
+                );
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            break;
+
+        case WM_DPICHANGED: {
+            UINT new_dpi = HIWORD(wParam);
+            if (new_dpi < 96) new_dpi = 96;
+            UINT old_dpi = (dpi_ >= 96) ? dpi_ : 96;
+            if (new_dpi != old_dpi) {
+                dpi_ = new_dpi;
+                width_px_ = std::max(ui_scale_dip(120, dpi_), MulDiv(width_px_, static_cast<int>(new_dpi), static_cast<int>(old_dpi)));
+                row_h_px_ = ui_scale_dip(28, dpi_);
+                pad_px_ = ui_scale_dip(6, dpi_);
+                font_cache_.release();
+                const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+                if (suggested) {
+                    SetWindowPos(
+                        hwnd_, nullptr,
+                        suggested->left, suggested->top,
+                        suggested->right - suggested->left, suggested->bottom - suggested->top,
+                        SWP_NOZORDER | SWP_NOACTIVATE
+                    );
+                } else {
+                    const int total_h = pad_px_ * 2 + static_cast<int>(items_.size()) * row_h_px_;
+                    SetWindowPos(hwnd_, nullptr, 0, 0, width_px_, total_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+            return 0;
+        }
+
         case WM_DESTROY:
+            a11y_slot_.detach();
+            backbuffer_.release();
+            font_cache_.release();
             hwnd_ = nullptr;
             return 0;
 

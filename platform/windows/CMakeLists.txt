@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 # Read canonical version from packaging/VERSION if present
-set(LOTUSKEY_VERSION_STR "2.4.0")
+set(LOTUSKEY_VERSION_STR "2.5.0")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/VERSION")
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/VERSION" _lk_ver_raw)
     string(STRIP "${_lk_ver_raw}" _lk_ver_clean)
@@ -31,17 +31,45 @@ option(LOTUSKEY_TSF_ONLY "Build only TSF COM DLL (e.g. Win32 cross-build in CI)"
 if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     add_compile_options(
+        /GS
+        /sdl
+        /guard:cf
         "$<$<COMPILE_LANGUAGE:C>:/utf-8;/W3>"
         "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/EHsc>"
+    )
+    add_link_options(
+        /DYNAMICBASE
+        /NXCOMPAT
+        /guard:cf
+        /DEPENDENTLOADFLAG:0x800
+        "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},4>:/SAFESEH>"
+        "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:/HIGHENTROPYVA>"
+        "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:/CETCOMPAT>"
     )
 else()
     add_compile_options(
         -finput-charset=UTF-8
         -fexec-charset=UTF-8
+        -fstack-protector-strong
+        "$<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>"
+        "$<$<CONFIG:Release>:-ffunction-sections>"
+        "$<$<CONFIG:Release>:-fdata-sections>"
         "$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra>"
         "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>"
     )
+    add_link_options(
+        -Wl,--dynamicbase
+        -Wl,--nxcompat
+        -Wl,--tsaware
+        "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:-Wl,--high-entropy-va>"
+    )
 endif()
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/lotuskey.manifest.in"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/lotuskey.manifest"
+    @ONLY
+)
 
 # Suppress benign warnings from the decompiled C99 core file while keeping strict checks on our code
 if(MSVC)
@@ -72,6 +100,7 @@ if(LOTUSKEY_BUILD_TSF)
         tsf/tsf_tip.cpp
         tsf/tsf_register.cpp
         tsf/lotuskey_tsf.def
+        resources/lotuskey_tsf.rc
     )
 
     set_target_properties(${LOTUSKEY_TSF_TARGET} PROPERTIES
@@ -91,6 +120,10 @@ if(LOTUSKEY_BUILD_TSF)
             _UNICODE
             NOMINMAX
             WIN32_LEAN_AND_MEAN
+            LOTUSKEY_VER_MAJOR=${PROJECT_VERSION_MAJOR}
+            LOTUSKEY_VER_MINOR=${PROJECT_VERSION_MINOR}
+            LOTUSKEY_VER_PATCH=${PROJECT_VERSION_PATCH}
+            LOTUSKEY_VER_BUILD=0
     )
 
     target_link_libraries(${LOTUSKEY_TSF_TARGET}
@@ -106,6 +139,7 @@ if(LOTUSKEY_BUILD_TSF)
         target_link_options(${LOTUSKEY_TSF_TARGET} PRIVATE
             -static -static-libgcc -static-libstdc++
             "$<$<CONFIG:Release>:-s>"
+            "$<$<CONFIG:Release>:-Wl,--gc-sections>"
         )
         if(CMAKE_SIZEOF_VOID_P EQUAL 4)
             target_link_options(${LOTUSKEY_TSF_TARGET} PRIVATE -Wl,--kill-at)
@@ -204,6 +238,7 @@ if(WIN32)
     target_link_libraries(lotuskey_win_system
         PUBLIC
             ole32
+            oleaut32
             winmm
     )
 endif()
@@ -219,6 +254,7 @@ set(LOTUSKEY_WIN_UI_SOURCES
     src/settings_window.cpp
     src/quick_menu.cpp
     src/converter_dialog.cpp
+    src/ui_a11y_win.cpp
     resources/lotuskey.rc
 )
 
@@ -229,6 +265,9 @@ set(LOTUSKEY_WIN_UI_LIBS
     comctl32
     uxtheme
     comdlg32
+    ole32
+    oleacc
+    oleaut32
 )
 
 # ---------------------------------------------------------------------------
@@ -243,6 +282,13 @@ set_target_properties(LotusKey PROPERTIES
     OUTPUT_NAME "LotusKey"
 )
 
+target_compile_definitions(LotusKey PRIVATE
+    LOTUSKEY_VER_MAJOR=${PROJECT_VERSION_MAJOR}
+    LOTUSKEY_VER_MINOR=${PROJECT_VERSION_MINOR}
+    LOTUSKEY_VER_PATCH=${PROJECT_VERSION_PATCH}
+    LOTUSKEY_VER_BUILD=0
+)
+
 target_link_libraries(LotusKey
     PRIVATE
         lotuskey_win_system
@@ -252,9 +298,25 @@ target_link_libraries(LotusKey
 if(MSVC)
     target_link_options(LotusKey PRIVATE /MANIFEST:NO)
 elseif(MINGW)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/no_manifest")
+    set(LOTUSKEY_EMPTY_MANIFEST_SRC "${CMAKE_CURRENT_BINARY_DIR}/no_manifest/empty_manifest.c")
+    set(LOTUSKEY_EMPTY_MANIFEST_OBJ "${CMAKE_CURRENT_BINARY_DIR}/no_manifest/default-manifest.o")
+    if(NOT EXISTS "${LOTUSKEY_EMPTY_MANIFEST_SRC}")
+        file(WRITE "${LOTUSKEY_EMPTY_MANIFEST_SRC}" "/* Suppress toolchain default-manifest.o */\n")
+    endif()
+    add_custom_command(
+        OUTPUT "${LOTUSKEY_EMPTY_MANIFEST_OBJ}"
+        COMMAND "${CMAKE_C_COMPILER}" -c "${LOTUSKEY_EMPTY_MANIFEST_SRC}" -o "${LOTUSKEY_EMPTY_MANIFEST_OBJ}"
+        DEPENDS "${LOTUSKEY_EMPTY_MANIFEST_SRC}"
+        COMMENT "Generating empty MinGW default-manifest.o to avoid duplicate RT_MANIFEST ID 1"
+    )
+    add_custom_target(LotusKeyNoDefaultManifest DEPENDS "${LOTUSKEY_EMPTY_MANIFEST_OBJ}")
+    add_dependencies(LotusKey LotusKeyNoDefaultManifest)
     target_link_options(LotusKey PRIVATE
+        "-B${CMAKE_CURRENT_BINARY_DIR}/no_manifest/"
         -static -static-libgcc -static-libstdc++
         "$<$<CONFIG:Release>:-s>"
+        "$<$<CONFIG:Release>:-Wl,--gc-sections>"
     )
 endif()
 
@@ -304,6 +366,8 @@ if(LOTUSKEY_BUILD_TESTS)
         tests/test_win_tray.cpp
         src/tray_icons.cpp
         src/tray_flyout.cpp
+        src/ui_theme_win.cpp
+        src/ui_a11y_win.cpp
     )
 
     target_link_libraries(test_win_tray
@@ -313,9 +377,13 @@ if(LOTUSKEY_BUILD_TESTS)
             gdiplus
             dwmapi
             gdi32
+            uxtheme
             user32
             shell32
             advapi32
+            ole32
+            oleacc
+            oleaut32
     )
 
     if(MINGW)
@@ -328,6 +396,7 @@ if(LOTUSKEY_BUILD_TESTS)
         tests/test_win_ui.cpp
         src/tray_icons.cpp
         src/ui_theme_win.cpp
+        src/ui_a11y_win.cpp
         src/settings_window.cpp
         src/quick_menu.cpp
         src/converter_dialog.cpp
@@ -345,6 +414,9 @@ if(LOTUSKEY_BUILD_TESTS)
             user32
             shell32
             advapi32
+            ole32
+            oleacc
+            oleaut32
     )
 
     if(MINGW)

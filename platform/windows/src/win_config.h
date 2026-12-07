@@ -20,9 +20,10 @@ enum class ToggleShortcut {
 };
 
 struct AppSpecialCase {
-    int enabled_override = -1; // -1 = inherit global/per-app, 0 = force English, 1 = force Vietnamese
-    bool browser_fix = false;  // Force browser autocomplete mitigation
-    bool force_direct = false; // Reserved for TSF/direct send preference
+    int enabled_override = -1;      // -1 = inherit global/per-app, 0 = force English, 1 = force Vietnamese
+    bool browser_fix = false;       // Force browser autocomplete mitigation
+    bool force_direct = false;      // Reserved for TSF/direct send preference
+    int input_method_override = -1; // -1 = inherit global, 0=Telex, 1=VNI, 2=Telex+VNI
 };
 
 struct WinConfig {
@@ -39,6 +40,9 @@ struct WinConfig {
     bool quick_telex = false;
 
     bool macro_enabled = true;
+    int macro_trigger_mode = LOTUS_MACRO_TRIGGER_AUTO;
+    std::string macro_trigger_key = "Tab";
+    LotusMacroHotkey macro_trigger_hotkey{ 0u, 0x09u, "Tab" };
     bool macro_in_off_mode = false;
     bool auto_capitalize_macro = true;
 

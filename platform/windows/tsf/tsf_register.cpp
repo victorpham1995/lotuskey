@@ -6,6 +6,8 @@
 #include <olectl.h>
 #include <string>
 
+#include <vector>
+
 namespace {
 
 using namespace lotus::tsf;
@@ -14,10 +16,24 @@ const GUID* const kTipCategories[] = {
     &GUID_TFCAT_TIP_KEYBOARD,
     &GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
     &GUID_TFCAT_TIPCAP_SECUREMODE,
-    &GUID_TFCAT_TIPCAP_COMLESS,
     &GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
-    &GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT
+    &GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER
 };
+
+bool resolve_self_module_path(std::wstring& out_path) {
+    out_path.clear();
+    std::vector<wchar_t> buf(512, L'\0');
+    while (true) {
+        DWORD len = GetModuleFileNameW(g_dll_hmodule, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) return false;
+        if (len < buf.size() - 1) {
+            out_path.assign(buf.data(), len);
+            return true;
+        }
+        if (buf.size() >= 32768) return false;
+        buf.resize(buf.size() * 2, L'\0');
+    }
+}
 
 LONG write_clsid_to_root(HKEY root, const wchar_t* prefix, const wchar_t* dll_path) {
     std::wstring clsid_sub = std::wstring(prefix) + L"CLSID\\" + kLotusKeyTsfClsidStr;
@@ -294,16 +310,14 @@ HRESULT unregister_tsf_categories() {
 } // namespace
 
 STDAPI DllRegisterServer(void) {
-    wchar_t dll_path[MAX_PATH]{};
-    DWORD len = GetModuleFileNameW(g_dll_hmodule, dll_path, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) {
+    std::wstring dll_path_w;
+    if (!resolve_self_module_path(dll_path_w) || dll_path_w.empty()) {
         return HRESULT_FROM_WIN32(GetLastError());
     }
+    const wchar_t* dll_path = dll_path_w.c_str();
 
-    LONG reg_rc = write_clsid_to_root(HKEY_CLASSES_ROOT, L"", dll_path);
-    if (reg_rc == ERROR_ACCESS_DENIED) {
-        reg_rc = write_clsid_to_root(HKEY_CURRENT_USER, L"Software\\Classes\\", dll_path);
-    }
+    // Write COM server explicitly under HKLM\Software\Classes (avoid HKEY_CLASSES_ROOT HKCU hijacking)
+    LONG reg_rc = write_clsid_to_root(HKEY_LOCAL_MACHINE, L"Software\\Classes\\", dll_path);
     if (reg_rc != ERROR_SUCCESS) {
         return HRESULT_FROM_WIN32(reg_rc);
     }
@@ -311,9 +325,15 @@ STDAPI DllRegisterServer(void) {
     HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool should_uninit = (co_hr == S_OK || co_hr == S_FALSE);
 
+    bool prof_registered = false;
     HRESULT hr = register_tsf_profile(dll_path);
     if (SUCCEEDED(hr)) {
+        prof_registered = true;
         hr = register_tsf_categories();
+    }
+
+    if (FAILED(hr) && prof_registered) {
+        unregister_tsf_profile();
     }
 
     if (should_uninit) {
@@ -321,7 +341,8 @@ STDAPI DllRegisterServer(void) {
     }
 
     if (FAILED(hr)) {
-        return SELFREG_E_CLASS;
+        delete_reg_tree_recursive(HKEY_LOCAL_MACHINE, std::wstring(L"Software\\Classes\\CLSID\\") + kLotusKeyTsfClsidStr);
+        return (hr == E_ACCESSDENIED) ? E_ACCESSDENIED : SELFREG_E_CLASS;
     }
     return S_OK;
 }
@@ -337,19 +358,18 @@ STDAPI DllUnregisterServer(void) {
         CoUninitialize();
     }
 
-    std::wstring clsid_key = std::wstring(L"CLSID\\") + kLotusKeyTsfClsidStr;
     std::wstring classes_clsid_key = std::wstring(L"Software\\Classes\\CLSID\\") + kLotusKeyTsfClsidStr;
-
-    LONG rc_hkcu = delete_reg_tree_recursive(HKEY_CURRENT_USER, classes_clsid_key);
     LONG rc_hklm = delete_reg_tree_recursive(HKEY_LOCAL_MACHINE, classes_clsid_key);
-    LONG rc_hkcr = delete_reg_tree_recursive(HKEY_CLASSES_ROOT, clsid_key);
+    LONG rc_hkcu = delete_reg_tree_recursive(HKEY_CURRENT_USER, classes_clsid_key);
 
-    if (rc_hkcu != ERROR_SUCCESS && rc_hklm != ERROR_SUCCESS && rc_hkcr != ERROR_SUCCESS) {
-        return HRESULT_FROM_WIN32(rc_hklm != ERROR_SUCCESS ? rc_hklm : rc_hkcu);
+    if (rc_hklm == ERROR_ACCESS_DENIED && rc_hkcu == ERROR_ACCESS_DENIED) {
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
     }
 
-    if (FAILED(cat_hr) && FAILED(prof_hr) && rc_hklm == ERROR_ACCESS_DENIED) {
-        return SELFREG_E_CLASS;
-    }
-    return S_OK;
+    // Idempotent: if CTF profile/categories were already removed by the x64/WOW64 peer and HKLM CLSID is gone, succeed.
+    (void)cat_hr;
+    (void)prof_hr;
+    return (rc_hklm == ERROR_SUCCESS || rc_hklm == ERROR_FILE_NOT_FOUND)
+        ? S_OK
+        : HRESULT_FROM_WIN32(rc_hklm);
 }

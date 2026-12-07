@@ -16,6 +16,7 @@
 
 #include "lotus_strings.h"
 #include "lotus_theme.h"
+#include "ui_a11y_win.h"
 #include "ui_theme_win.h"
 #include "win_config.h"
 
@@ -186,11 +187,14 @@ private:
 
     void rebuild_layout_and_resize(bool keep_current_pos);
     void apply_chrome();
-    void paint(HDC target_dc);
+    void paint(HDC target_dc, const RECT* dirty_rect = nullptr);
     void handle_action_result(const QuickMenuActionResult& res);
     void move_focus(int delta);
 
     GdiplusSession gdiplus_;
+    UiFontCache font_cache_;
+    UiOffscreenBuffer backbuffer_;
+    LotusAccessibleWindowSlot a11y_slot_;
     HINSTANCE hinstance_ = nullptr;
     HWND owner_hwnd_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -206,8 +210,11 @@ private:
     bool charset_open_ = false;
     int hovered_idx_ = -1;
     int focused_idx_ = -1;
+    int pressed_idx_ = -1;
+    bool has_press_down_ = false;
     bool mouse_tracking_ = false;
     bool suppressing_deactivate_ = false;
+    bool corner_applied_ = false;
     uint64_t last_open_tick_ = 0;
     HICON app_icon_big_ = nullptr;
     HICON app_icon_small_ = nullptr;

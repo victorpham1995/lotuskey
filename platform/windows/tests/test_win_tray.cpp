@@ -20,6 +20,7 @@
 #include "lotus_theme.h"
 #include "tray_flyout.h"
 #include "tray_icons.h"
+#include "ui_a11y_win.h"
 #include "win_config.h"
 
 namespace {
@@ -407,11 +408,14 @@ void test_flyout_layout_and_dpi_scaling() {
     FlyoutLayout ic_layout = compute_flyout_layout(cfg, TraySubmenu::IconStyle, 96);
     int ic_radios = 0;
     bool found_tint = false;
+    bool found_shield = false;
     for (const auto& item : ic_layout.items) {
         if (item.indent_level == 1 && item.kind == FlyoutItemKind::RadioOption) ++ic_radios;
         if (item.id == FlyoutItemId::OptTintTray) found_tint = true;
+        if (item.id == FlyoutItemId::IcShield) found_shield = true;
     }
-    expect_eq_int("Icon submenu expands 5 icon options", 5, ic_radios);
+    expect_eq_int("Icon submenu expands 6 icon options (incl. Shield)", 6, ic_radios);
+    expect_true("Icon submenu includes IcShield", found_shield);
     expect_true("Icon submenu includes OptTintTray checkbox", found_tint);
 
     // Check English OFF label
@@ -818,6 +822,102 @@ void test_brand_monogram_and_ico_resources() {
     }
 }
 
+void test_goi_k_tray_polish_and_a11y() {
+    std::printf("[TEST] Package K: IcShield, Hidden SubOffPair, DPI HICON Refresh & MSAA IAccessible\n");
+
+    WinConfig cfg = make_default_test_config();
+    cfg.icon_style = "flag";
+    TraySubmenu sub = TraySubmenu::IconStyle;
+    FlyoutActionResult rs = apply_flyout_item_action(FlyoutItemId::IcShield, cfg, sub);
+    expect_true("Clicking IcShield sets icon_style == 'shield'", rs.config_changed && cfg.icon_style == "shield");
+
+    FlyoutLayout shield_layout = compute_flyout_layout(cfg, TraySubmenu::OffPair, 96);
+    bool has_off_pair = false;
+    for (const auto& it : shield_layout.items) {
+        if (it.id == FlyoutItemId::SubOffPair) has_off_pair = true;
+    }
+    expect_true("SubOffPair is hidden when icon_style != 'flag'", !has_off_pair);
+
+    // TrayController::set_dpi regenerates HICON cleanly at new DPI
+    const wchar_t* cls = L"LotusKeyTestTrayKHost_v1";
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = cls;
+    RegisterClassExW(&wc);
+    HWND host = CreateWindowExW(0, cls, L"KHost", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    expect_true("KHost HWND created", host != nullptr);
+
+    {
+        TrayController tray;
+        expect_true("TrayController initializes at 96 DPI", tray.initialize(wc.hInstance, host, cfg, {}, 96, false));
+        HICON ic96 = tray.current_hicon();
+        tray.set_dpi(144);
+        HICON ic144 = tray.current_hicon();
+        expect_true("TrayController::set_dpi(144) creates distinct scaled HICON", ic96 != nullptr && ic144 != nullptr && ic144 != ic96);
+
+        // Verify TrayFlyoutWindow exposes MSAA IAccessible via WM_GETOBJECT
+        CoInitialize(nullptr);
+        TrayFlyoutWindow flyout;
+        expect_true("TrayFlyoutWindow::create succeeds for MSAA test", flyout.create(wc.hInstance, host));
+        LotusThemeTokens tray_tok{};
+        lotus_theme_resolve_from_config(&cfg.theme, true, &tray_tok);
+        flyout.update_state(cfg, tray_tok);
+        LRESULT lr = SendMessageW(flyout.hwnd(), WM_GETOBJECT, 0, OBJID_CLIENT);
+        IAccessible* acc = nullptr;
+        HRESULT hr = ObjectFromLresult(lr, IID_IAccessible, 0, reinterpret_cast<void**>(&acc));
+        expect_true("TrayFlyoutWindow WM_GETOBJECT returns valid IAccessible", SUCCEEDED(hr) && acc != nullptr);
+        if (acc) {
+            LONG count = 0;
+            acc->get_accChildCount(&count);
+            expect_true("TrayFlyoutWindow MSAA child count > 0", count > 0);
+            BSTR name = nullptr;
+            VARIANT self_v{};
+            self_v.vt = VT_I4;
+            self_v.lVal = CHILDID_SELF;
+            if (SUCCEEDED(acc->get_accName(self_v, &name)) && name) {
+                expect_true("TrayFlyoutWindow MSAA accName non-empty", SysStringLen(name) > 0);
+                SysFreeString(name);
+            }
+            acc->Release();
+        }
+        flyout.destroy();
+        CoUninitialize();
+        tray.shutdown();
+    }
+    if (host) DestroyWindow(host);
+}
+
+void test_mnop_tray_lru_eviction() {
+    std::printf("\n--- Packages M/N/O/P TrayIconCache True LRU Eviction ---\n");
+    TrayIconCache cache;
+    TrayIconSpec s0{};
+    s0.style = TrayIconStyle::FlagUs;
+    s0.enabled = true;
+    s0.size_px = 16;
+    HICON h0 = cache.get_or_create(s0);
+    expect_true("TrayIconCache creates entry 0", h0 != nullptr);
+
+    for (int i = 1; i < 64; ++i) {
+        TrayIconSpec si = s0;
+        si.size_px = 16 + i;
+        cache.get_or_create(si);
+    }
+    expect_true("TrayIconCache fills to 64 capacity", cache.size() == 64);
+
+    // Touch entry 0 so its LRU timestamp becomes newest (even though its map key is smallest)
+    HICON h0_again = cache.get_or_create(s0);
+    expect_true("TrayIconCache re-accessing entry 0 hits same HICON", h0_again == h0);
+
+    // Insert 65th distinct entry -> should evict entry 1 (oldest LRU), NOT entry 0
+    TrayIconSpec s64 = s0;
+    s64.size_px = 16 + 64;
+    HICON h64 = cache.get_or_create(s64);
+    expect_true("TrayIconCache inserts 65th entry keeping size == 64", h64 != nullptr && cache.size() == 64);
+    expect_true("True LRU preserved recently touched entry 0 HICON", cache.get_or_create(s0) == h0);
+}
+
 void enable_pmv2_for_tests() {
     HMODULE u32 = LoadLibraryW(L"user32.dll");
     if (!u32) return;
@@ -846,6 +946,8 @@ int main() {
     test_flyout_layout_and_dpi_scaling();
     test_anchor_clamping_and_theme_contrast();
     test_tray_controller_interactions_and_live_paint();
+    test_goi_k_tray_polish_and_a11y();
+    test_mnop_tray_lru_eviction();
 
     std::printf("\nSummary: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

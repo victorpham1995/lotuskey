@@ -6,10 +6,14 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <list>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -88,6 +92,14 @@ public:
     bool is_shell_hook_registered() const { return registered_hwnd_ != nullptr; }
     UINT shell_hook_message() const { return shell_hook_msg_; }
 
+    /// Registers/unregisters SetWinEventHook(EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_FOCUS) alongside SHELLHOOK.
+    bool register_win_event_hook(HWND hwnd, UINT notify_msg, UINT uia_notify_msg = 0);
+    void unregister_win_event_hook();
+    bool is_win_event_hook_registered() const { return win_event_hook_ != nullptr; }
+    static constexpr UINT_PTR kFocusCoalesceTimerId = 1099;
+    bool flush_pending_focus_event();
+    void schedule_uia_probe(HWND root_hwnd, DWORD pid, const std::string& exe_lower);
+
     static bool is_window_activation_event(WPARAM wParam);
 
     /// Handles a WM_SHELLHOOK message; returns true if foreground/effective state updated.
@@ -129,6 +141,7 @@ public:
         const std::string& window_class,
         const std::string& focus_class
     );
+    static bool is_transient_system_process(const std::string& exe_lower);
     static std::map<std::string, AppRule> parse_special_cases(const std::string& spec);
     static std::string serialize_special_cases(const std::map<std::string, AppRule>& rules);
     static AppRule rule_from_special_case(const AppSpecialCase& sc);
@@ -166,6 +179,41 @@ private:
 
     HWND registered_hwnd_ = nullptr;
     UINT shell_hook_msg_ = 0;
+
+    HWINEVENTHOOK win_event_hook_ = nullptr;
+    HWINEVENTHOOK win_event_focus_hook_ = nullptr;
+    HWND win_event_hwnd_ = nullptr;
+    UINT win_event_notify_msg_ = 0;
+    UINT uia_notify_msg_ = 0;
+    HWND pending_focus_fg_ = nullptr;
+    bool has_pending_focus_ = false;
+
+    // Dedicated MTA background worker for non-blocking IUIAutomation password / URL-bar probes
+    struct UiaProbeRequest {
+        HWND root_hwnd = nullptr;
+        DWORD pid = 0;
+        std::string exe_lower;
+    };
+    void start_uia_worker_locked();
+    void stop_uia_worker();
+    void uia_worker_loop();
+    std::mutex uia_mu_;
+    std::condition_variable uia_cv_;
+    std::thread uia_thread_;
+    bool uia_stop_ = false;
+    bool uia_pending_ = false;
+    UiaProbeRequest uia_req_{};
+
+    static void CALLBACK win_event_proc(
+        HWINEVENTHOOK hook,
+        DWORD event,
+        HWND hwnd,
+        LONG idObject,
+        LONG idChild,
+        DWORD dwEventThread,
+        DWORD dwmsEventTime
+    );
+    static AppTracker* s_win_event_instance_;
 };
 
 } // namespace lotus::win

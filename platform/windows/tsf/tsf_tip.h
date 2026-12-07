@@ -26,7 +26,8 @@ class LotusKeyTsfTip final
     : public ITfTextInputProcessorEx,
       public ITfThreadMgrEventSink,
       public ITfKeyEventSink,
-      public ITfCompositionSink {
+      public ITfCompositionSink,
+      public ITfDisplayAttributeProvider {
 public:
     LotusKeyTsfTip();
 
@@ -60,8 +61,13 @@ public:
     // ITfCompositionSink
     STDMETHODIMP OnCompositionTerminated(TfEditCookie ecWrite, ITfComposition* pComposition) override;
 
+    // ITfDisplayAttributeProvider
+    STDMETHODIMP EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo** ppEnum) override;
+    STDMETHODIMP GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo** ppInfo) override;
+
     bool is_activated() const { return thread_mgr_ != nullptr && client_id_ != TF_CLIENTID_NULL; }
     ITfComposition* active_composition() const { return composition_; }
+    TfGuidAtom display_attr_atom() const { return display_attr_atom_; }
     void set_active_composition(ITfComposition* comp);
     void clear_active_composition_ref();
 
@@ -70,6 +76,8 @@ private:
 
     void populate_request_context(ITfContext* pic, lotus::win::TsfIpcRequest& req) const;
     void populate_modifiers(lotus::win::TsfIpcRequest& req) const;
+    bool check_password_or_disabled_context(ITfContext* pic) const;
+    void invalidate_policy_cache();
     void notify_focus_state(ITfContext* pic, bool focused);
     void notify_reset_to_host(ITfContext* pic, bool clear_focus);
     HRESULT apply_edit_session(ITfContext* pic, const lotus::win::TsfIpcResponse& resp, bool prefer_sync);
@@ -81,8 +89,18 @@ private:
     DWORD thread_mgr_sink_cookie_ = TF_INVALID_COOKIE;
     bool key_sink_advised_ = false;
     ITfComposition* composition_ = nullptr;
+    TfGuidAtom display_attr_atom_ = TF_INVALID_GUIDATOM;
+    ITfDisplayAttributeInfo* display_attr_info_ = nullptr;
+
+    mutable ITfContext* cached_pwd_ctx_ = nullptr;
+    mutable bool has_cached_pwd_state_ = false;
+    mutable bool cached_pwd_state_ = false;
 
     wchar_t exe_name_[64]{};
+    bool has_neg_policy_cache_ = false;
+    uint32_t cached_neg_hwnd_low32_ = 0;
+    uint32_t cached_neg_config_gen_ = 0;
+    wchar_t cached_neg_focus_class_[128]{};
     lotus::win::TsfIpcClient ipc_client_;
 };
 
@@ -108,6 +126,7 @@ private:
     std::atomic<LONG> ref_count_{ 1 };
     LotusKeyTsfTip* tip_ = nullptr;
     ITfContext* context_ = nullptr;
+    ITfComposition* target_comp_ = nullptr;
     lotus::win::TsfIpcResponse resp_{};
 };
 

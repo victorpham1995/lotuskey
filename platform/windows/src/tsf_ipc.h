@@ -14,7 +14,7 @@
 namespace lotus::win {
 
 inline constexpr uint32_t kTsfIpcMagic = 0x4C545346u; // "LTSF"
-inline constexpr uint32_t kTsfIpcVersion = 1u;
+inline constexpr uint32_t kTsfIpcVersion = 3u;
 inline constexpr uint32_t kTsfIpcDefaultTimeoutMs = 50u;
 inline constexpr uint64_t kTsfIpcDefaultFreshnessMs = 30000u;
 
@@ -46,7 +46,9 @@ enum TsfIpcModFlags : uint32_t {
 
 enum TsfIpcReqFlags : uint32_t {
     TSF_IPC_FLAG_FOCUSED = 1u << 0,
-    TSF_IPC_FLAG_COMPOSING_ACTIVE = 1u << 1
+    TSF_IPC_FLAG_COMPOSING_ACTIVE = 1u << 1,
+    TSF_IPC_FLAG_PASSWORD = 1u << 2,
+    TSF_IPC_FLAG_NON_ASCII_OR_DEAD = 1u << 3
 };
 
 enum TsfIpcSlotState : LONG {
@@ -82,9 +84,11 @@ struct TsfIpcResponse {
     uint32_t action = TSF_IPC_ACTION_PASSTHROUGH;
     uint32_t composing_len = 0;
     uint32_t commit_len = 0;
-    uint32_t reserved = 0;
+    uint32_t replace_before_chars = 0; // Optional backward shift count for non-composing replacement (e.g. off-mode macro)
     wchar_t composing_utf16[256]{};
     wchar_t commit_utf16[512]{};
+    uint32_t server_config_gen = 0;
+    uint32_t server_flags = 0; // bit 0: global_use_ime, bit 1: global_enabled
 };
 
 struct TsfIpcSharedMemory {
@@ -102,6 +106,19 @@ struct TsfIpcSharedMemory {
     uint64_t active_client_heartbeat_ms = 0;
     TsfIpcRequest req{};
     TsfIpcResponse resp{};
+    uint32_t global_use_ime = 1;
+    uint32_t global_enabled = 1;
+    uint32_t server_config_gen = 0;
+    uint32_t server_flags = 0; // bit 0: global_use_ime, bit 1: global_enabled
+};
+
+struct TsfIpcFastState {
+    uint32_t magic = 0;
+    uint32_t version = 0;
+    volatile LONG server_alive = 0;
+    volatile LONG global_use_ime = 1;
+    volatile LONG global_enabled = 1;
+    volatile LONG server_config_gen = 0;
 };
 
 static_assert(sizeof(wchar_t) == 2, "Windows UTF-16 wchar_t must be 2 bytes");
@@ -109,27 +126,35 @@ static_assert(sizeof(LONG) == 4, "Win32 LONG must be 4 bytes");
 static_assert(std::is_standard_layout_v<TsfIpcRequest>, "TsfIpcRequest must be standard layout");
 static_assert(std::is_standard_layout_v<TsfIpcResponse>, "TsfIpcResponse must be standard layout");
 static_assert(std::is_standard_layout_v<TsfIpcSharedMemory>, "TsfIpcSharedMemory must be standard layout");
+static_assert(std::is_standard_layout_v<TsfIpcFastState>, "TsfIpcFastState must be standard layout");
 static_assert(std::is_trivially_copyable_v<TsfIpcRequest>, "TsfIpcRequest must be trivially copyable");
 static_assert(std::is_trivially_copyable_v<TsfIpcResponse>, "TsfIpcResponse must be trivially copyable");
 static_assert(sizeof(TsfIpcRequest) == 680, "TsfIpcRequest size must match across x86 and x64");
-static_assert(sizeof(TsfIpcResponse) == 1568, "TsfIpcResponse size must match across x86 and x64");
-static_assert(sizeof(TsfIpcSharedMemory) == 2304, "TsfIpcSharedMemory size must match across x86 and x64");
+static_assert(sizeof(TsfIpcResponse) == 1576, "TsfIpcResponse size must match across x86 and x64");
+static_assert(sizeof(TsfIpcSharedMemory) == 2328, "TsfIpcSharedMemory size must match across x86 and x64");
+static_assert(sizeof(TsfIpcFastState) == 24, "TsfIpcFastState size must match across x86 and x64");
 static_assert(offsetof(TsfIpcSharedMemory, req) == 56, "TsfIpcSharedMemory::req offset invariant");
 static_assert(offsetof(TsfIpcSharedMemory, resp) == 736, "TsfIpcSharedMemory::resp offset invariant");
 
 struct TsfIpcNames {
     std::wstring memory_name;
+    std::wstring fast_memory_name;
     std::wstring mutex_name;
     std::wstring req_event_name;
     std::wstring resp_event_name;
+    std::wstring pipe_name;
 
+    static std::wstring default_user_session_suffix();
     static TsfIpcNames with_suffix(const std::wstring& suffix = std::wstring{});
 };
 
 /// Copies a null-terminated wide string into a fixed-size wchar_t buffer safely.
 void tsf_copy_wstr(wchar_t* dst, size_t dst_cap, const wchar_t* src);
 
-/// Client-side shared memory IPC used inside lotuskey_tsf32/64.dll.
+/// Clamps response string lengths to buffer bounds and ensures null-termination.
+void sanitize_tsf_response(TsfIpcResponse& resp);
+
+/// Client-side shared memory IPC (with AppContainer-reachable Named Pipe fallback) used inside lotuskey_tsf32/64.dll.
 class TsfIpcClient {
 public:
     explicit TsfIpcClient(
@@ -144,8 +169,11 @@ public:
     void set_names(const TsfIpcNames& names);
     void set_timeout_ms(uint32_t timeout_ms) { timeout_ms_ = timeout_ms; }
     uint32_t timeout_ms() const { return timeout_ms_; }
+    void set_force_pipe_mode(bool force_pipe);
+    bool is_using_pipe() const { return use_pipe_; }
 
     bool is_server_alive() const;
+    bool read_fast_state(uint32_t& out_use_ime, uint32_t& out_enabled, uint32_t& out_config_gen);
     void disconnect();
 
     bool send_request(const TsfIpcRequest& req, TsfIpcResponse& out_resp);
@@ -156,12 +184,21 @@ private:
     TsfIpcNames names_;
     uint32_t timeout_ms_ = kTsfIpcDefaultTimeoutMs;
     uint32_t next_seq_ = 1u;
+    bool use_pipe_ = false;
+    bool force_pipe_mode_ = false;
 
     HANDLE map_handle_ = nullptr;
     TsfIpcSharedMemory* view_ = nullptr;
+    HANDLE fast_map_handle_ = nullptr;
+    const TsfIpcFastState* fast_view_ = nullptr;
     HANDLE mutex_handle_ = nullptr;
     HANDLE req_event_ = nullptr;
     HANDLE resp_event_ = nullptr;
+    HANDLE pipe_handle_ = INVALID_HANDLE_VALUE;
+    bool have_pipe_fast_state_ = false;
+    uint32_t pipe_fast_use_ime_ = 1u;
+    uint32_t pipe_fast_enabled_ = 1u;
+    uint32_t pipe_fast_config_gen_ = 0u;
 };
 
 } // namespace lotus::win

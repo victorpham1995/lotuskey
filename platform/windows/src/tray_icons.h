@@ -134,8 +134,15 @@ private:
         bool operator<(const CacheKey& other) const;
     };
 
+    struct CacheEntry {
+        HICON icon = nullptr;
+        uint64_t last_used = 0;
+    };
+
     GdiplusSession gdiplus_;
-    std::map<CacheKey, HICON> cache_;
+    std::map<CacheKey, CacheEntry> cache_;
+    uint64_t lru_clock_ = 0;
+    HICON last_icon_ = nullptr;
 };
 
 } // namespace lotus::win

@@ -17,6 +17,8 @@
 #include "lotus_strings.h"
 #include "lotus_theme.h"
 #include "tray_icons.h"
+#include "ui_a11y_win.h"
+#include "ui_theme_win.h"
 #include "win_config.h"
 
 namespace lotus::win {
@@ -208,12 +210,15 @@ private:
 
     void rebuild_layout_and_resize(bool anchor_from_current);
     void apply_dwm_style();
-    void paint(HDC target_dc);
+    void paint(HDC target_dc, const RECT* dirty_rect = nullptr);
     void activate_index(int index);
     void move_focus(int delta);
     int first_interactive_index() const;
 
     GdiplusSession gdiplus_;
+    UiFontCache font_cache_;
+    UiOffscreenBuffer backbuffer_;
+    LotusAccessibleWindowSlot a11y_slot_;
     HINSTANCE hinstance_ = nullptr;
     HWND owner_hwnd_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -227,12 +232,22 @@ private:
     bool has_last_tray_rect_ = false;
     int hovered_index_ = -1;
     int focused_index_ = -1;
+    int pressed_index_ = -1;
+    bool has_press_down_ = false;
     bool mouse_tracking_ = false;
     bool suppressing_deactivate_ = false;
     uint64_t last_open_tick_ = 0;
     uint64_t last_dismiss_tick_ = 0;
     HICON app_icon_big_ = nullptr;
     HICON app_icon_small_ = nullptr;
+    bool dwm_rounded_ok_ = false;
+    bool last_dwm_valid_ = false;
+    bool last_dwm_dark_ = false;
+    bool last_dwm_hc_ = false;
+    DWORD last_dwm_backdrop_ = 0;
+    uint32_t last_dwm_border_rgb_ = 0;
+    int last_dwm_w_ = 0;
+    int last_dwm_h_ = 0;
     std::function<void(const FlyoutActionResult& res, const WinConfig& updated_cfg)> on_action_;
 };
 
@@ -309,6 +324,8 @@ private:
     TrayCallbacks callbacks_{};
     TrayIconCache icon_cache_;
     HICON current_hicon_ = nullptr;
+    HICON last_nid_hicon_ = nullptr;
+    std::wstring last_nid_tip_;
     HICON host_icon_big_ = nullptr;
     HICON host_icon_small_ = nullptr;
     TrayFlyoutWindow flyout_;

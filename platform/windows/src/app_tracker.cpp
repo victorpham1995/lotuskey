@@ -1,5 +1,9 @@
 #include "app_tracker.h"
 
+#include <objbase.h>
+#include <oleauto.h>
+#include <uiautomation.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -16,6 +20,92 @@ constexpr WPARAM kShellRudeAppActivated = HSHELL_RUDEAPPACTIVATED;
 #else
 constexpr WPARAM kShellRudeAppActivated = (HSHELL_WINDOWACTIVATED | 0x8000u);
 #endif
+
+constexpr GUID kClsidCUIAutomationLocal = {
+    0xFF48DBA4u, 0x60EFu, 0x4201u, { 0xAAu, 0x87u, 0x54u, 0x10u, 0x3Eu, 0xEFu, 0x59u, 0x4Eu }
+};
+constexpr GUID kIidIUIAutomationLocal = {
+    0x30CBE57Du, 0xD9D0u, 0x452Au, { 0xABu, 0x13u, 0x7Au, 0xC5u, 0xACu, 0x48u, 0x25u, 0xEEu }
+};
+
+struct UiaProbeOutcome {
+    bool is_password = false;
+    bool is_url_bar = false;
+};
+
+bool bstr_contains_ci(BSTR bs, const char* needle_lower) {
+    if (!bs || !needle_lower || needle_lower[0] == '\0') return false;
+    int needed = WideCharToMultiByte(CP_UTF8, 0, bs, static_cast<int>(SysStringLen(bs)), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return false;
+    std::string utf8(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, bs, static_cast<int>(SysStringLen(bs)), &utf8[0], needed, nullptr, nullptr);
+    std::string low = WinConfigManager::to_lower_ascii(utf8);
+    return low.find(needle_lower) != std::string::npos;
+}
+
+UiaProbeOutcome probe_uia_focus_state(IUIAutomation* uia, HWND target_root, DWORD target_pid, const std::string& exe_lower) {
+    UiaProbeOutcome out{};
+    if (!uia || !target_root || target_pid == 0 || target_pid == GetCurrentProcessId()) {
+        return out;
+    }
+    if (GetForegroundWindow() != target_root) {
+        return out;
+    }
+
+    IUIAutomationElement* focused = nullptr;
+    if (FAILED(uia->GetFocusedElement(&focused)) || !focused) {
+        return out;
+    }
+
+    BOOL is_pwd = FALSE;
+    if (SUCCEEDED(focused->get_CurrentIsPassword(&is_pwd)) && is_pwd != FALSE) {
+        out.is_password = true;
+    }
+
+    if (InputSender::is_browser_process_name(exe_lower)) {
+        CONTROLTYPEID ct = 0;
+        if (SUCCEEDED(focused->get_CurrentControlType(&ct)) &&
+            (ct == UIA_EditControlTypeId || ct == UIA_ComboBoxControlTypeId)) {
+            BSTR auto_id = nullptr;
+            BSTR cls = nullptr;
+            BSTR name = nullptr;
+            if (SUCCEEDED(focused->get_CurrentAutomationId(&auto_id)) && auto_id) {
+                if (bstr_contains_ci(auto_id, "urlbar") ||
+                    bstr_contains_ci(auto_id, "omnibox") ||
+                    bstr_contains_ci(auto_id, "address") ||
+                    bstr_contains_ci(auto_id, "searchbox")) {
+                    out.is_url_bar = true;
+                }
+                SysFreeString(auto_id);
+            }
+            if (!out.is_url_bar && SUCCEEDED(focused->get_CurrentClassName(&cls)) && cls) {
+                if (bstr_contains_ci(cls, "omnibox") ||
+                    bstr_contains_ci(cls, "addressdisplay") ||
+                    bstr_contains_ci(cls, "mozillaurlbar") ||
+                    bstr_contains_ci(cls, "searcheditbox")) {
+                    out.is_url_bar = true;
+                }
+                SysFreeString(cls);
+            } else if (cls) {
+                SysFreeString(cls);
+            }
+            if (!out.is_url_bar && SUCCEEDED(focused->get_CurrentName(&name)) && name) {
+                if (bstr_contains_ci(name, "address and search bar") ||
+                    bstr_contains_ci(name, "search or enter address") ||
+                    bstr_contains_ci(name, "enter web address") ||
+                    bstr_contains_ci(name, "thanh \xc4\x91\xe1\xbb\x8b" "a ch\xe1\xbb\x89")) {
+                    out.is_url_bar = true;
+                }
+                SysFreeString(name);
+            } else if (name) {
+                SysFreeString(name);
+            }
+        }
+    }
+
+    focused->Release();
+    return out;
+}
 
 std::string trim_copy(const std::string& s) {
     size_t start = 0;
@@ -73,28 +163,6 @@ std::string query_process_exe_lower(DWORD pid) {
     }
     CloseHandle(hproc);
     return result;
-}
-
-struct UwpChildSearch {
-    DWORD parent_pid = 0;
-    std::string child_exe;
-    std::string child_class;
-};
-
-BOOL CALLBACK enum_uwp_child_proc(HWND child, LPARAM lParam) {
-    auto* ctx = reinterpret_cast<UwpChildSearch*>(lParam);
-    if (!ctx) return FALSE;
-    DWORD child_pid = 0;
-    GetWindowThreadProcessId(child, &child_pid);
-    if (child_pid != 0 && child_pid != ctx->parent_pid) {
-        std::string exe = query_process_exe_lower(child_pid);
-        if (!exe.empty()) {
-            ctx->child_exe = std::move(exe);
-            ctx->child_class = query_window_class_utf8(child);
-            return FALSE;
-        }
-    }
-    return TRUE;
 }
 
 bool parse_bool_flag(const std::string& val, bool fallback) {
@@ -245,11 +313,37 @@ std::vector<std::string> split_char(const std::string& s, char delim) {
 
 } // namespace
 
+AppTracker* AppTracker::s_win_event_instance_ = nullptr;
+
 AppTracker::AppTracker(size_t max_app_memory)
     : max_app_memory_(max_app_memory > 0 ? max_app_memory : 1) {}
 
 AppTracker::~AppTracker() {
+    unregister_win_event_hook();
     unregister_shell_hook();
+    stop_uia_worker();
+}
+
+bool AppTracker::is_transient_system_process(const std::string& exe_lower) {
+    static const char* const kTransient[] = {
+        "lockapp.exe",
+        "pickerhost.exe",
+        "shellexperiencehost.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "startmenuexperiencehost.exe",
+        "taskmgr.exe",
+        "credentialuibroker.exe",
+        "lotuskey.exe",
+        "applicationframehost.exe",
+        "textinputhost.exe"
+    };
+    for (const char* p : kTransient) {
+        if (exe_lower == p) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string AppTracker::normalize_exe_name(const std::string& raw_name) {
@@ -284,6 +378,7 @@ AppRule AppTracker::rule_from_special_case(const AppSpecialCase& sc) {
     }
     r.browser_mitigation = sc.browser_fix;
     r.uwp_mode = sc.force_direct;
+    r.input_method_override = sc.input_method_override;
     return r;
 }
 
@@ -298,6 +393,7 @@ AppSpecialCase AppTracker::special_case_from_rule(const AppRule& rule) {
     }
     sc.browser_fix = rule.browser_mitigation;
     sc.force_direct = rule.uwp_mode;
+    sc.input_method_override = rule.input_method_override;
     return sc;
 }
 
@@ -431,7 +527,7 @@ void AppTracker::apply_config(const WinConfig& cfg) {
     lru_index_.clear();
     for (const auto& kv : cfg.per_app_states) {
         std::string exe = normalize_exe_name(kv.first);
-        if (!exe.empty() && !is_excluded_exe(exe)) {
+        if (!exe.empty() && !is_excluded_exe(exe) && !is_transient_system_process(exe)) {
             record_memory(exe, kv.second);
         }
     }
@@ -512,6 +608,203 @@ void AppTracker::unregister_shell_hook() {
     }
 }
 
+void AppTracker::start_uia_worker_locked() {
+    if (uia_stop_ || uia_thread_.joinable()) return;
+    uia_thread_ = std::thread(&AppTracker::uia_worker_loop, this);
+}
+
+void AppTracker::stop_uia_worker() {
+    std::thread to_join;
+    {
+        std::lock_guard<std::mutex> lock(uia_mu_);
+        uia_stop_ = true;
+        uia_pending_ = false;
+        uia_cv_.notify_all();
+        to_join = std::move(uia_thread_);
+    }
+    if (to_join.joinable()) {
+        to_join.join();
+    }
+}
+
+void AppTracker::schedule_uia_probe(HWND root_hwnd, DWORD pid, const std::string& exe_lower) {
+    if (!root_hwnd || pid == 0 || pid == GetCurrentProcessId()) return;
+    std::lock_guard<std::mutex> lock(uia_mu_);
+    if (uia_stop_) return;
+    start_uia_worker_locked();
+    uia_req_.root_hwnd = root_hwnd;
+    uia_req_.pid = pid;
+    uia_req_.exe_lower = exe_lower;
+    uia_pending_ = true;
+    uia_cv_.notify_one();
+}
+
+void AppTracker::uia_worker_loop() {
+    HRESULT co_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE);
+    IUIAutomation* uia = nullptr;
+    bool uia_unavailable = false;
+
+    for (;;) {
+        UiaProbeRequest req;
+        {
+            std::unique_lock<std::mutex> lock(uia_mu_);
+            uia_cv_.wait(lock, [this]() { return uia_stop_ || uia_pending_; });
+            if (uia_stop_) break;
+            req = std::move(uia_req_);
+            uia_pending_ = false;
+        }
+
+        if (!uia && !uia_unavailable && SUCCEEDED(co_hr)) {
+            HRESULT hr = CoCreateInstance(
+                kClsidCUIAutomationLocal,
+                nullptr,
+                CLSCTX_INPROC_SERVER,
+                kIidIUIAutomationLocal,
+                reinterpret_cast<void**>(&uia)
+            );
+            if (FAILED(hr) || !uia) {
+                uia = nullptr;
+                uia_unavailable = true;
+            }
+        }
+        if (!uia) continue;
+
+        UiaProbeOutcome outcome = probe_uia_focus_state(uia, req.root_hwnd, req.pid, req.exe_lower);
+        const bool prev_pwd = query_cached_uia_password_state(req.root_hwnd);
+        const bool prev_url = query_cached_uia_url_bar_state(req.root_hwnd);
+        record_cached_uia_password_state(req.root_hwnd, outcome.is_password);
+        record_cached_uia_url_bar_state(req.root_hwnd, outcome.is_url_bar);
+
+        if ((outcome.is_password != prev_pwd || outcome.is_url_bar != prev_url) &&
+            req.root_hwnd == GetForegroundWindow()) {
+            HWND target_hwnd = win_event_hwnd_;
+            UINT msg = uia_notify_msg_;
+            if (target_hwnd && msg != 0 && IsWindow(target_hwnd)) {
+                PostMessageW(target_hwnd, msg, 0, reinterpret_cast<LPARAM>(req.root_hwnd));
+            }
+        }
+    }
+
+    if (uia) {
+        uia->Release();
+        uia = nullptr;
+    }
+    if (SUCCEEDED(co_hr)) {
+        CoUninitialize();
+    }
+}
+
+bool AppTracker::flush_pending_focus_event() {
+    if (!has_pending_focus_) return false;
+    has_pending_focus_ = false;
+    HWND fg = pending_focus_fg_;
+    pending_focus_fg_ = nullptr;
+    if (win_event_hwnd_ && IsWindow(win_event_hwnd_)) {
+        KillTimer(win_event_hwnd_, kFocusCoalesceTimerId);
+    }
+    if (!fg || !IsWindow(fg) || !win_event_hwnd_ || win_event_notify_msg_ == 0) {
+        return false;
+    }
+    PostMessageW(win_event_hwnd_, win_event_notify_msg_, 0, reinterpret_cast<LPARAM>(fg));
+    return true;
+}
+
+void CALLBACK AppTracker::win_event_proc(
+    HWINEVENTHOOK /*hook*/,
+    DWORD event,
+    HWND hwnd,
+    LONG idObject,
+    LONG /*idChild*/,
+    DWORD /*dwEventThread*/,
+    DWORD /*dwmsEventTime*/
+) {
+    AppTracker* self = s_win_event_instance_;
+    if (!self || !self->win_event_hwnd_ || self->win_event_notify_msg_ == 0 || !IsWindow(self->win_event_hwnd_)) {
+        return;
+    }
+    if (event == EVENT_SYSTEM_FOREGROUND) {
+        if (idObject != OBJID_WINDOW || !hwnd) return;
+        self->has_pending_focus_ = false;
+        self->pending_focus_fg_ = nullptr;
+        KillTimer(self->win_event_hwnd_, kFocusCoalesceTimerId);
+        PostMessageW(self->win_event_hwnd_, self->win_event_notify_msg_, 0, reinterpret_cast<LPARAM>(hwnd));
+        return;
+    }
+    if (event == EVENT_OBJECT_FOCUS) {
+        HWND fg = GetForegroundWindow();
+        if (!fg) return;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid == 0 || pid == GetCurrentProcessId()) return;
+        self->pending_focus_fg_ = fg;
+        self->has_pending_focus_ = true;
+        SetTimer(self->win_event_hwnd_, kFocusCoalesceTimerId, 40, nullptr);
+    }
+}
+
+bool AppTracker::register_win_event_hook(HWND hwnd, UINT notify_msg, UINT uia_notify_msg) {
+    if (!hwnd || !IsWindow(hwnd) || notify_msg == 0) return false;
+    if (win_event_hook_ && win_event_hwnd_ == hwnd &&
+        win_event_notify_msg_ == notify_msg && uia_notify_msg_ == uia_notify_msg) {
+        return true;
+    }
+    unregister_win_event_hook();
+    s_win_event_instance_ = this;
+    win_event_hwnd_ = hwnd;
+    win_event_notify_msg_ = notify_msg;
+    uia_notify_msg_ = uia_notify_msg;
+    win_event_hook_ = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_FOREGROUND,
+        nullptr,
+        win_event_proc,
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+    );
+    if (!win_event_hook_) {
+        win_event_hwnd_ = nullptr;
+        win_event_notify_msg_ = 0;
+        uia_notify_msg_ = 0;
+        if (s_win_event_instance_ == this) {
+            s_win_event_instance_ = nullptr;
+        }
+        return false;
+    }
+    win_event_focus_hook_ = SetWinEventHook(
+        EVENT_OBJECT_FOCUS,
+        EVENT_OBJECT_FOCUS,
+        nullptr,
+        win_event_proc,
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+    );
+    return true;
+}
+
+void AppTracker::unregister_win_event_hook() {
+    if (win_event_hwnd_ && IsWindow(win_event_hwnd_)) {
+        KillTimer(win_event_hwnd_, kFocusCoalesceTimerId);
+    }
+    has_pending_focus_ = false;
+    pending_focus_fg_ = nullptr;
+    if (win_event_focus_hook_) {
+        UnhookWinEvent(win_event_focus_hook_);
+        win_event_focus_hook_ = nullptr;
+    }
+    if (win_event_hook_) {
+        UnhookWinEvent(win_event_hook_);
+        win_event_hook_ = nullptr;
+    }
+    win_event_hwnd_ = nullptr;
+    win_event_notify_msg_ = 0;
+    uia_notify_msg_ = 0;
+    if (s_win_event_instance_ == this) {
+        s_win_event_instance_ = nullptr;
+    }
+}
+
 bool AppTracker::is_window_activation_event(WPARAM wParam) {
     return wParam == HSHELL_WINDOWACTIVATED || wParam == kShellRudeAppActivated;
 }
@@ -526,27 +819,35 @@ ForegroundInfo AppTracker::query_window_info(HWND candidate_hwnd) {
 
     DWORD pid = 0;
     DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
+    info.pid = static_cast<uint32_t>(pid);
     info.exe_name = query_process_exe_lower(pid);
 
+    HWND focus_hwnd = nullptr;
+    bool es_pwd = false;
     if (tid != 0) {
         GUITHREADINFO gti{};
         gti.cbSize = sizeof(gti);
         if (GetGUIThreadInfo(tid, &gti) && gti.hwndFocus) {
+            focus_hwnd = gti.hwndFocus;
             info.focus_class = query_window_class_utf8(gti.hwndFocus);
+            LONG_PTR style = GetWindowLongPtrW(gti.hwndFocus, GWL_STYLE);
+            es_pwd = ((style & ES_PASSWORD) != 0);
         }
     }
 
     // UWP Store apps often wrap their CoreWindow inside ApplicationFrameHost.exe.
     if (info.exe_name == "applicationframehost.exe") {
-        UwpChildSearch search;
-        search.parent_pid = pid;
-        EnumChildWindows(hwnd, enum_uwp_child_proc, reinterpret_cast<LPARAM>(&search));
-        if (!search.child_exe.empty()) {
-            info.exe_name = std::move(search.child_exe);
-        }
-        if (info.focus_class.empty() && !search.child_class.empty()) {
-            info.focus_class = std::move(search.child_class);
-        }
+        resolve_uwp_child_foreground(hwnd, pid, focus_hwnd, info);
+    }
+
+    const bool uia_pwd = query_cached_uia_password_state(hwnd);
+    const bool uia_url = query_cached_uia_url_bar_state(hwnd);
+    info.is_password_field = es_pwd || uia_pwd;
+    info.is_url_or_password_field =
+        info.is_password_field || uia_url || InputSender::is_url_bar_focus_class(info.focus_class);
+
+    if (s_win_event_instance_) {
+        s_win_event_instance_->schedule_uia_probe(hwnd, pid, info.exe_name);
     }
 
     return info;
@@ -648,7 +949,14 @@ AppEffectiveState AppTracker::evaluate(const ForegroundInfo& fg_in) const {
 
     st.excluded = st.force_off || (in_excluded && !st.force_vi);
 
-    if (st.excluded) {
+    const bool pwd_bypass = fg.is_password_field;
+    const bool url_bar_bypass = auto_disable_url_bar_ &&
+                                (fg.is_url_or_password_field ||
+                                 InputSender::is_url_bar_focus_class(fg.focus_class));
+
+    if (st.excluded || pwd_bypass) {
+        st.enabled = false;
+    } else if (url_bar_bypass && !st.force_vi) {
         st.enabled = false;
     } else if (st.force_vi) {
         st.enabled = true;
@@ -686,7 +994,11 @@ AppEffectiveState AppTracker::evaluate(const ForegroundInfo& fg_in) const {
 AppEffectiveState AppTracker::compute_and_touch(const ForegroundInfo& fg_in) {
     AppEffectiveState st = evaluate(fg_in);
     const std::string& exe = st.foreground.exe_name;
-    if (per_app_remember_ && !exe.empty() && !st.excluded && !st.force_vi) {
+    const bool url_bar_bypass = auto_disable_url_bar_ &&
+                                (st.foreground.is_url_or_password_field ||
+                                 InputSender::is_url_bar_focus_class(st.foreground.focus_class));
+    if (per_app_remember_ && !exe.empty() && !st.excluded && !st.force_vi && !url_bar_bypass &&
+        !is_transient_system_process(exe)) {
         auto it = lru_index_.find(exe);
         if (it != lru_index_.end()) {
             lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
@@ -705,7 +1017,9 @@ bool AppTracker::on_foreground_changed(const ForegroundInfo& fg_in) {
                    normalized.hwnd != current_state_.foreground.hwnd ||
                    normalized.exe_name != current_state_.foreground.exe_name ||
                    normalized.window_class != current_state_.foreground.window_class ||
-                   normalized.focus_class != current_state_.foreground.focus_class;
+                   normalized.focus_class != current_state_.foreground.focus_class ||
+                   normalized.is_password_field != current_state_.foreground.is_password_field ||
+                   normalized.is_url_or_password_field != current_state_.foreground.is_url_or_password_field;
 
     if (!changed) {
         return false;
@@ -744,7 +1058,7 @@ bool AppTracker::apply_manual_toggle(const std::string& exe_name, bool enabled) 
         return false;
     }
 
-    if (per_app_remember_ && !exe.empty()) {
+    if (per_app_remember_ && !exe.empty() && !is_transient_system_process(exe)) {
         record_memory(exe, enabled);
     } else {
         default_enabled_ = enabled;
@@ -796,7 +1110,8 @@ WinConfig AppTracker::build_effective_config(const WinConfig& base_cfg) const {
                 out.excluded_apps.end()
             );
         }
-        if (current_state_.browser_mitigation) {
+        const AppRule* explicit_rule = find_rule(exe);
+        if (explicit_rule && explicit_rule->browser_mitigation) {
             out.special_cases[exe].browser_fix = true;
         }
         if (current_state_.uwp_mode) {

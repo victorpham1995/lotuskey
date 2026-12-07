@@ -6,6 +6,7 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -26,7 +27,11 @@ struct ForegroundInfo {
     std::string window_class; // Top-level foreground window class
     std::string focus_class;  // Focused child/edit control class (if available)
     uint32_t pid = 0;         // Foreground window process ID (0 if unavailable)
+    bool is_url_or_password_field = false; // URL bar / ES_PASSWORD edit control focused
+    bool is_password_field = false;        // Unconditional password field (never bypassed by settings/overrides)
 };
+
+void resolve_uwp_child_foreground(HWND hwnd, DWORD host_pid, HWND focus_hwnd, ForegroundInfo& inout_info);
 
 class IForegroundProvider {
 public:
@@ -37,6 +42,15 @@ public:
 class Win32ForegroundProvider final : public IForegroundProvider {
 public:
     ForegroundInfo query_foreground() override;
+    void sync_external_foreground(const ForegroundInfo& fg);
+
+private:
+    HWND cached_hwnd_ = nullptr;
+    HWND cached_focus_hwnd_ = nullptr;
+    bool cached_focus_is_es_pwd_ = false;
+    ForegroundInfo cached_info_{};
+    bool has_cache_ = false;
+    uint64_t last_probe_ms_ = 0;
 };
 
 class StaticForegroundProvider final : public IForegroundProvider {
@@ -44,6 +58,11 @@ public:
     ForegroundInfo current;
     ForegroundInfo query_foreground() override { return current; }
 };
+
+void record_cached_uia_password_state(HWND root_hwnd, bool is_password);
+bool query_cached_uia_password_state(HWND root_hwnd);
+void record_cached_uia_url_bar_state(HWND root_hwnd, bool is_url_bar);
+bool query_cached_uia_url_bar_state(HWND root_hwnd);
 
 struct KeyEvent {
     uint32_t vk_code = 0;
@@ -57,8 +76,17 @@ struct KeyEvent {
     bool alt_down = false;
     bool win_down = false;
     bool capslock_on = false;
+    bool layout_non_ascii_or_dead = false; // Dead key or non-ASCII layout output (skip US-QWERTY fallback)
+    bool skip_fg_refresh = false;          // True when caller already refreshed foreground on this event
+    int8_t tsf_active_hint = -1; // Prechecked TSF ownership in LL hook (-1 = unset, 0 = inactive, 1 = active)
     uint32_t char_code = 0; // Optional explicit ASCII char for headless testing
     uint64_t timestamp_ms = 0;
+};
+
+enum class LayoutResolveResult {
+    MappedAscii = 0,
+    DeadOrNonAscii = 1,
+    Unmapped = 2
 };
 
 enum class HookAction {
@@ -86,6 +114,8 @@ struct HookCallbacks {
 class HookEngine {
 public:
     static constexpr uint64_t kGraveDebounceMs = 220;
+    static constexpr uint64_t kInjectedWatchdogMs = 250;
+    static constexpr uint64_t kInjectedMaxSpanMs = 400;
 
     HookEngine(
         IInputTransport* transport = nullptr,
@@ -121,15 +151,23 @@ public:
     bool is_enabled() const { return effective_enabled_; }
     void set_enabled(bool enabled);
     bool toggle_enabled();
+    void set_macro_recording_paused(bool paused);
+    bool is_macro_recording_paused() const;
 
     bool is_composing() const;
     std::string composing_text() const;
     std::string raw_text() const;
     const ForegroundInfo& current_foreground() const { return foreground_; }
+    size_t pending_injected_events() const { return pending_injected_events_; }
+    bool has_pending_injected_now() const { return has_pending_injected(GetTickCount64()); }
+    uint64_t last_hook_event_ms() const { return last_hook_event_ms_; }
+    bool lctrl_down() const { return lctrl_down_; }
+    bool lshift_down() const { return lshift_down_; }
 
-    /// Installs global Win32 WH_KEYBOARD_LL and WH_MOUSE_LL hooks (returns false on failure).
+    /// Installs global Win32 WH_KEYBOARD_LL hook (returns false on failure).
     bool install_hooks(HINSTANCE hinst = nullptr);
     void uninstall_hooks();
+    bool reinstall_hooks(HINSTANCE hinst = nullptr);
     bool hooks_installed() const { return kbd_hook_ != nullptr; }
 
     /// Deterministic pure key-event processor (unit-testable without real OS hooks).
@@ -142,25 +180,59 @@ public:
     void reset_word_state();
     void notify_focus_changed(const ForegroundInfo& new_fg);
     void notify_mouse_click();
+    void notify_mouse_wheel();
 
     static char vk_to_ascii(uint32_t vk_code, bool shift, bool capslock);
+    static LayoutResolveResult resolve_vk_layout(
+        uint32_t vk_code,
+        uint32_t scan_code,
+        bool shift,
+        bool capslock,
+        bool numlock,
+        HWND fg_hwnd,
+        char& out_ascii
+    );
+    static char resolve_vk_to_ascii_layout(
+        uint32_t vk_code,
+        uint32_t scan_code,
+        bool shift,
+        bool capslock,
+        HWND fg_hwnd
+    );
 
 private:
     static LRESULT CALLBACK low_level_keyboard_proc(int nCode, WPARAM wParam, LPARAM lParam);
-    static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lParam);
     static HookEngine* s_active_instance_;
 
     void sync_session_settings();
     void refresh_foreground_if_needed();
     void apply_foreground_context(const ForegroundInfo& fg, bool reset_buffer);
-    void sync_win32_modifiers_if_released();
+    void sync_win32_modifiers_if_released(uint32_t current_vk = 0, bool is_key_up = false);
+    bool has_pending_injected(uint64_t now_ms) const;
+    void note_injected_event_observed();
+    void record_sent_inputs(uint64_t now_ms);
+    bool send_tracked_diff(
+        const std::string& prev_conv,
+        const std::string& curr_conv,
+        const SendOptions& opts,
+        uint64_t now_ms
+    );
+    bool send_tracked_replacement(
+        size_t bs_count,
+        const std::string& append_utf8,
+        const SendOptions& opts,
+        uint64_t now_ms
+    );
+    bool send_tracked_utf8(const std::string& utf8, uint64_t now_ms);
+    bool send_tracked_vk(WORD vk, bool extended, uint64_t now_ms);
     SendOptions make_send_options(bool for_backspace) const;
     std::string convert_to_target_charset(const char* utf8) const;
     KeyProcessResult emit_or_passthrough_typing(
         const std::string& prev_conv,
         const std::string& curr_conv,
         char orig_ascii,
-        bool commit_reset
+        bool commit_reset,
+        uint64_t now_ms
     );
     void cancel_grave_pending();
 
@@ -171,6 +243,7 @@ private:
 
     WinConfig cfg_;
     LotusMacroTable macros_{};
+    std::atomic<bool> macro_recording_paused_{ false };
     HookCallbacks callbacks_;
     lotuskey_session_t session_ = nullptr;
 
@@ -179,9 +252,11 @@ private:
     bool foreground_excluded_ = false;
     bool foreground_browser_fix_ = false;
     bool effective_enabled_ = true;
+    int effective_input_method_ = LOTUS_IM_TELEX;
+    DWORD last_uipi_pid_ = 0;
+    bool last_uipi_elevated_ = false;
 
     HHOOK kbd_hook_ = nullptr;
-    HHOOK mouse_hook_ = nullptr;
 
     // Physical modifier tracking (independent left/right tracking prevents stuck keys)
     bool lctrl_down_ = false;
@@ -207,6 +282,13 @@ private:
     // Grave (`) Quick Menu debounce state
     bool grave_pending_ = false;
     uint64_t grave_press_time_ms_ = 0;
+
+    // In-flight SendInput FIFO serialization tracking
+    size_t pending_injected_events_ = 0;
+    uint64_t first_pending_inject_ms_ = 0;
+    uint64_t last_inject_time_ms_ = 0;
+    uint64_t last_hook_event_ms_ = 0;
+    uint64_t last_fg_refresh_ms_ = 0;
 };
 
 } // namespace lotus::win

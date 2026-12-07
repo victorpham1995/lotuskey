@@ -18,6 +18,7 @@ struct AutostartOptions {
     std::string reg_value_name = "LotusKey";
     std::string task_name = "LotusKey_Autostart";
     bool minimized = true;
+    bool cleanup_legacy_task = false;
 };
 
 struct AutostartResult {
@@ -95,8 +96,20 @@ public:
 
     // Static privilege & builder helpers
     static bool is_running_as_admin();
+    static bool relaunch_elevated_uac(
+        const std::string& exe_path,
+        const std::string& args = "--minimized",
+        HWND owner_hwnd = nullptr
+    );
     static std::string current_exe_path();
+    static std::string user_scoped_task_name(const std::string& base_name = kDefaultTaskName);
     static std::string build_run_command(const std::string& exe_path, bool minimized = true);
+    static std::string build_task_xml(
+        const std::string& exe_path,
+        bool run_as_admin,
+        bool minimized = true,
+        const std::string& user_id_utf8 = std::string{}
+    );
     static std::string build_schtasks_create_args(
         const std::string& exe_path,
         const std::string& task_name = kDefaultTaskName,
