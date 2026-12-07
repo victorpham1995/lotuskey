@@ -1,115 +1,83 @@
 <p align="left">
-  <img src="icons/lotus-key.svg" width="44" height="44" alt="Lotus Key Monogram L·K" />
+  <img src="icons/lotus-key.svg" width="44" height="44" alt="Lotus Key" />
 </p>
 
 # Lotus Key
 
-Bộ gõ tiếng Việt đa nền tảng **Windows (10/11)** và **Linux (Wayland & X11)** viết bằng **C/C++ thuần**, giao diện tối giản chuẩn Anti-Slop, hỗ trợ song ngữ Việt / Anh.
-
-Cross-platform Vietnamese input method for **Windows (10/11)** and **Linux (Wayland & X11)** written in pure **C/C++**, featuring an Anti-Slop UI and bilingual Vietnamese / English support.
+Bộ gõ tiếng Việt nhẹ, nhanh và dễ dùng cho **Windows 10/11** và **Linux**, giao diện gọn gàng, hỗ trợ song ngữ Việt / Anh.
 
 ---
 
-## Tính năng chính / Key Features
+## Có gì mới ở bản 2.5.0
 
-- **Windows Native (`LotusKey.exe` + Hybrid TSF COM Bridge)**:
-  - Bắt phím toàn cục bằng `WH_KEYBOARD_LL` + xuất Unicode qua `SendInput` (`KEYEVENTF_UNICODE`), xử lý an toàn trên thanh địa chỉ trình duyệt.
-  - Cầu nối **TSF COM siêu mỏng** (`lotuskey_tsf64.dll` & `lotuskey_tsf32.dll`) giao tiếp đồng bộ về `LotusKey.exe` qua Shared Memory IPC, tương thích trình duyệt web và ứng dụng Microsoft Store.
-  - Nhớ trạng thái Việt/Anh theo từng ứng dụng, danh sách loại trừ & quy tắc riêng, khởi động cùng Windows (`HKCU\...\Run` hoặc Task Scheduler quyền quản trị không hiện UAC).
-- **Linux Multi-Backend (Wayland & X11)**:
-  - **IBus (`ibus-engine-lotuskey`)**: Engine C chạy trực tiếp trên GNOME, Ubuntu, Fedora, Cinnamon, MATE, Budgie.
-  - **Fcitx5 (`fcitx5`)**: Đồng bộ cấu hình và bảng gõ tắt cho KDE Plasma, Hyprland, Sway, Cosmic, LXQt.
-  - **UInput Daemon (`lotuskey-uinput`)**: Daemon cấp `/dev/uinput` cho Window Manager độc lập (i3wm, bspwm, dwm, Sway, Hyprland).
-- **Lõi gõ C99 dùng chung (`core/lotus_engine_rules.c`)**:
-  - Hỗ trợ **Telex**, **VNI** và **Telex + VNI** kết hợp.
-  - Xuất văn bản theo **Unicode dựng sẵn**, **Unicode tổ hợp**, **TCVN3** và **VNI Windows**.
-  - Bảng gõ tắt tự khớp hoa/thường (`vn` -> `Việt Nam`, `VN` -> `VIỆT NAM`), `w -> ư`, `[ ] -> ơ ư`, khôi phục từ bằng `Esc`/`Shift+Backspace`.
-- **Giao diện đồng bộ Anti-Slop & Biểu tượng mới**:
-  - Logo **Monogram `L·K`** và biểu tượng khay mặc định **Cờ Việt Nam** (tùy chọn khi tắt: **Cờ Mỹ US**, **Cờ Anh UK**, hoặc **Chữ E trung tính**, hỗ trợ 100%–200% DPI).
-  - Cửa sổ **Cài đặt** nhỏ gọn (`460px`, lưu tức thời *Instant-Apply*), **Menu nhanh** (`310px`, phím tắt 1 chạm), **Menu khay 2 tầng** (`264px` trên Windows) tự thích ứng Dark/Light + màu nhấn hệ thống chuẩn WCAG AA.
-  - Công cụ **Chuyển mã Clipboard** (`Ctrl + Shift + F6` trên Windows) chuyển hai chiều giữa các bảng mã kèm nút **Hoàn tác**.
+- **Gõ tắt linh hoạt hơn với phím kích hoạt tùy chọn:**
+  - Chọn **Tự động** (gõ `Space` hoặc dấu câu là tự bung như trước) hoặc **Phím tắt** (ví dụ gõ `vn` rồi bấm `Tab` để đổi thành `Việt Nam`, tránh bị bung nhầm khi gõ `Space`).
+  - Trong mục **Gõ tắt**, chỉ cần bấm trực tiếp vào ô **Phím kích hoạt** rồi nhấn bất kỳ phím đơn (`Tab`, `F2`, `Enter`...) hoặc tổ hợp phím nào bạn thích (`Ctrl + Space`, `Alt + E`...). Có sẵn các nút **Gợi ý nhanh**, tự chặn các phím dễ gây vướng lúc gõ và giữ nguyên phím bình thường nếu từ phía trước không phải từ gõ tắt.
+- **Gõ tiếng Việt tự nhiên hơn, hạn chế sai dấu và mất chữ:**
+  - Sửa lỗi mất chữ hoặc ghép dấu sai khi gõ tên riêng, từ tiếng Anh hay gõ lặp phím (ví dụ `anhana`, `banana`, `canada`, `beene`, `queene` không còn bị nuốt chữ).
+  - Bỏ dấu Telex thoải mái hơn cho nhiều kiểu gõ nhanh như `dodo -> đô`, `thuowr -> thuở`, `thuwongw -> thương`, `cusuw -> cứu`, `nguyexne -> nguyễn`, `ddw -> đư`.
+- **Giao diện gọn gàng và ổn định hơn trên Windows & Linux:**
+  - Màn hình Cài đặt hiển thị sắc nét trên nhiều mức phóng to màn hình, hỗ trợ đầy đủ giao diện Sáng / Tối và đồng bộ trải nghiệm giữa Windows với Linux.
 
 ---
 
-## Cài đặt / Installation
+## Điểm nổi bật
 
-### 1. Windows (Windows 10 / 11 x64)
+- **Gõ tiếng Việt thoải mái:** Hỗ trợ Telex, VNI và Telex + VNI kết hợp; tự động giữ nguyên từ tiếng Anh và hỗ trợ đầy đủ các bảng mã phổ biến (Unicode dựng sẵn, Unicode tổ hợp, TCVN3, VNI Windows).
+- **Gõ tắt theo thói quen:** Bung tự động hoặc theo phím kích hoạt tự chọn; tự động viết hoa theo từ bạn gõ (`vn` -> `Việt Nam`, `VN` -> `VIỆT NAM`); hỗ trợ gõ tắt ngay cả khi đang tắt tiếng Việt.
+- **Thông minh theo từng ứng dụng:** Tự nhớ trạng thái Việt / Anh riêng cho từng phần mềm, tự tắt tiếng Việt ở thanh địa chỉ trình duyệt và ô nhập mật khẩu để tránh gõ sai.
+- **Gọn gàng và tiện lợi:** Tự động chuyển giao diện Sáng / Tối theo máy, biểu tượng Cờ Việt Nam trên khay hệ thống, Menu nhanh 1 chạm, công cụ Chuyển mã văn bản kèm nút Hoàn tác và tự khởi động cùng máy.
 
-- **Tải bản dựng sẵn:** Từ [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases):
-  - `LotusKey-<version>-win64-setup.exe` — Bộ cài đặt (Inno Setup) gồm `LotusKey.exe`, `lotuskey_tsf64.dll`, `lotuskey_tsf32.dll`.
-  - `LotusKey-<version>-win64-portable.zip` — Giải nén và chạy trực tiếp `LotusKey.exe` (không cần cài đặt).
-- **Build từ mã nguồn (MinGW-w64 + CMake):**
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File packaging\windows\build_release.ps1
-  ```
-  File sạch (đã strip debug symbol) sẽ được xuất vào `dist\windows\` gồm `LotusKey.exe` và `lotuskey_tsf64.dll`.
+---
 
-### 2. Linux (x86_64 & aarch64)
+## Cài đặt
 
-- **Cài đặt tự động từ mã nguồn:**
+### Windows (Windows 10 / 11)
+Tải bản mới nhất tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest):
+- **`LotusKey-2.5.0-win64-setup.exe`** — Bộ cài đặt đầy đủ (nên dùng, có tùy chọn khởi động cùng Windows).
+- **`LotusKey-2.5.0-win64-portable.zip`** — Bản chạy ngay, chỉ cần giải nén và mở `LotusKey.exe`.
+
+### Linux
+- Tải sẵn gói cài đặt cho Debian/Ubuntu (`.deb`), Fedora/openSUSE (`.rpm`), Arch (`.pkg.tar.zst`), `.AppImage` hoặc `.run` tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest).
+- Hoặc cài trực tiếp từ mã nguồn:
   ```bash
   ./install.sh
   ```
-- **Mở trình cài đặt đồ họa (Setup Wizard):**
-  ```bash
-  ./setup.sh
-  ```
-- **Cấp quyền `/dev/uinput` cho chế độ UInput Daemon (tùy chọn):**
-  ```bash
-  ./install.sh --setup-udev
-  ```
-- **Gói phát hành sẵn theo distro:** Tải `.deb`, `.rpm` (Fedora / openSUSE), `.pkg.tar.zst` (Arch), `.AppImage`, `.run`, `.tar.gz` tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases), hoặc chạy qua Nix Flakes (`nix run github:victorpham1995/lotuskey`).
 
 ---
 
-## Phím tắt / Shortcuts
+## Phím tắt thường dùng
 
-- **Bật / tắt gõ tiếng Việt:** `Ctrl + Shift` hoặc `Alt + Z` (tùy chọn trong Cài đặt).
-- **Mở Menu nhanh:** Phím `` ` `` (debounce 220ms; bấm đúp `` `` `` để gõ dấu backtick).
-  - Trong Menu nhanh: `Space` (bật/tắt), `1` (Telex), `2` (VNI), `3` (Telex + VNI), `C` (Chuyển mã), `S` (Cài đặt), `Esc` (đóng).
-- **Chuyển mã Clipboard (Windows):** `Ctrl + Shift + F6`.
+- **Bật / tắt gõ tiếng Việt:** `Ctrl + Shift` hoặc `Alt + Z` (đổi được trong Cài đặt).
+- **Mở Menu nhanh:** Bấm `` ` `` (bấm đúp `` `` `` nếu muốn gõ ký tự `` ` ``).
+- **Kích hoạt gõ tắt (khi bật chế độ Phím tắt):** Phím hoặc tổ hợp bạn đã chọn (mặc định `Tab`, ví dụ `Ctrl + Space`, `Alt + E`).
+- **Khôi phục về từ tiếng Anh gốc:** `Esc` hoặc `Shift + Backspace`.
+- **Chuyển mã văn bản trong bộ nhớ tạm (Windows):** `Ctrl + Shift + F6`.
 
 ---
 
-## Kiểm thử / Testing
+<details>
+<summary>Dành cho nhà phát triển (Build &amp; Kiểm thử)</summary>
 
 ```powershell
-# Windows (CMake + CTest: 5 bộ test)
-cmake -S platform/windows -B build-win-test -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-win-test -j4
-ctest --test-dir build-win-test --output-on-failure
+# Windows: build Release + chạy 5 bộ CTest + đóng gói ZIP
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_release.ps1 -RunTests -Zip
 ```
 
-Các bộ test lõi C99 dùng chung nằm trong `tests/` (`test_capi_parity.c`, `test_engine_rules.c`, `test_theme_wcag.c`) và được chạy tự động qua `.github/workflows/ci.yml` trên cả `ubuntu-latest` và `windows-latest`.
+```bash
+# Linux: cài đặt và chạy kiểm thử cấu hình
+./install.sh
+python3 -m unittest tests/test_python_config.py
+```
+
+- Lõi C99 dùng chung nằm trong `core/`, mã nguồn Windows trong `platform/windows/`, mã nguồn Linux trong `src/`, `config/`, `ui/`, và test trong `tests/`.
+
+</details>
 
 ---
 
-## Cấu trúc thư mục / Directory Layout
+## Bảo mật & Giấy phép
 
-```text
-ibus-LotusKey/
-├── .github/workflows/       # CI đa nền tảng (ci.yml) & Release pipeline (release.yml)
-├── bin/                     # Binary / launcher Linux (ibus-engine-lotuskey, lotuskey-uinput, ...)
-├── config/                  # Quản lý cấu hình, i18n song ngữ (i18n.py), Adaptive theme (theme_manager.py)
-├── core/                    # Lõi C99 dùng chung (lotus_engine_rules.*, lotus_theme.*, lotus_strings.h)
-├── engine/                  # Metadata & XML IBus component (lotuskey.xml, metainfo)
-├── icons/                   # Bộ SVG Monogram L·K và biểu tượng khay Cờ Việt Nam / US / UK / E
-├── include/                 # Header C-ABI (lotuskey.h, lotus_charset.h)
-├── lib/                     # Thư viện C-ABI (libLotusKeyCAPI*.so)
-├── packaging/               # Đóng gói Linux (.deb, RPM, PKGBUILD, AppImage, .run) & Windows (.iss, build_release.ps1)
-├── platform/windows/        # Mã nguồn C/C++ native Windows (Hook, TSF COM Bridge, Tray Flyout, Settings/QuickMenu UI)
-├── src/                     # Mã nguồn C cho C-ABI core, IBus engine và UInput daemon
-├── tests/                   # Unit test C99 (test_capi_parity, test_engine_rules, test_theme_wcag)
-└── ui/                      # Giao diện GTK3 cho Linux (setup_panel.py, quick_menu.py, setup_wizard.py)
-```
-
----
-
-## Bảo mật & Ký số / Security & Code Signing
-
-- Chính sách báo cáo lỗ hổng bảo mật & quy trình phát hành: [SECURITY.md](SECURITY.md).
+- Chính sách báo cáo lỗi bảo mật: [SECURITY.md](SECURITY.md).
 - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-## Giấy phép / License
-
-[MIT License](LICENSE) — Tác giả: Victor Pham.
+- Giấy phép mã nguồn mở [MIT License](LICENSE) — Victor Pham.
