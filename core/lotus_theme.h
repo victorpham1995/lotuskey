@@ -125,6 +125,19 @@ void lotus_theme_resolve_from_config(
     LotusThemeTokens *out_tokens
 );
 
+/* Apply OS High Contrast palette with WCAG AA contrast guarantees (>= 4.5:1) */
+void lotus_theme_apply_high_contrast_palette(
+    uint32_t hc_bg,
+    uint32_t hc_fg,
+    uint32_t hc_hi,
+    uint32_t hc_hi_fg,
+    uint32_t hc_btn_bg,
+    uint32_t hc_btn_fg,
+    uint32_t hc_muted,
+    uint32_t hc_border,
+    LotusThemeTokens *out_tokens
+);
+
 #ifdef _WIN32
 typedef struct LotusWinOsTheme {
     uint32_t accent_rgb;         /* 0x00RRGGBB from DWM AccentColor, fallback 0xD81B60 */
@@ -148,6 +161,7 @@ uint32_t lotus_theme_read_win_accent(void);
 bool     lotus_theme_read_win_apps_dark(bool fallback_dark);
 bool     lotus_theme_read_win_system_dark(bool fallback_dark);
 bool     lotus_theme_is_immersive_color_change(UINT msg, LPARAM lParam);
+void     lotus_theme_invalidate_win_os_cache(void);
 #endif
 
 #ifdef __cplusplus

@@ -40,12 +40,75 @@ static bool lotus_ascii_ieq(const char *a, const char *b) {
     return *a == '\0' && *b == '\0';
 }
 
+static const double kSrgbLinearLut[256] = {
+    0,     0.00030352698354883752,     0.00060705396709767503,     0.00091058095064651249,
+    0.0012141079341953501,     0.0015176349177441874,     0.001821161901293025,     0.0021246888848418626,
+    0.0024282158683907001,     0.0027317428519395373,     0.0030352698354883748,     0.0033465357638991608,
+    0.0036765073240474359,     0.0040247170184963066,     0.0043914420374102934,     0.0047769534806937292,
+    0.005181516702338386,     0.0056053916242027229,     0.0060488330228570539,     0.0065120907925944752,
+    0.0069954101872653869,     0.0074990320432261753,     0.0080231929853849943,     0.0085681256180693069,
+    0.0091340587022207872,     0.0097212173202378491,     0.010329823029626936,     0.010960094006488246,
+    0.011612245179743885,     0.012286488356915872,     0.012983032342173012,     0.013702083047289686,
+    0.014443843596092545,     0.015208514422912709,     0.015996293365509631,     0.016807375752887384,
+    0.017641954488384078,     0.018500220128379697,     0.019382360956935723,     0.020288563056652401,
+    0.021219010376003555,     0.022173884793387385,     0.02315336617811041,     0.024157632448504756,
+    0.02518685962736163,     0.026241221894849898,     0.027320891639074894,     0.028426039504420793,
+    0.0295568344378088,     0.030713443732993635,     0.031896033073011532,     0.033104766570885055,
+    0.03433980680868217,     0.035601314875020343,     0.036889450401100039,     0.038204371595346502,
+    0.039546235276732837,     0.040915196906853191,     0.042311410620809675,     0.043735029256973465,
+    0.045186204385675541,     0.046665086336880095,     0.048171824226889419,     0.049706565984127232,
+    0.051269458374043238,     0.052860647023180246,     0.054480276442442369,     0.056128490049600091,
+    0.057805430191067229,     0.059511238162981199,     0.061246054231617608,     0.063010017653167674,
+    0.064803266692905773,     0.066625938643772892,     0.068478169844400166,     0.070360095696595876,
+    0.072271850682317479,     0.074213568380149628,     0.076185381481307851,     0.078187421805186327,
+    0.080219820314468324,     0.082282707129814794,     0.084376211544148816,     0.086500462036549763,
+    0.088655586285772942,     0.090841711183407683,     0.093058962846687451,     0.095307466630964705,
+    0.097587347141862457,     0.099898728247113891,     0.10224173308810132,     0.10461648409110419,
+    0.10702310297826761,     0.10946171077829933,     0.1119324278369056,     0.11443537382697373,
+    0.11697066775851084,     0.11953842798834562,     0.12213877222960187,     0.12477181756095049,
+    0.12743768043564743,     0.13013647669036429,     0.13286832155381798,     0.13563332965520566,
+    0.13843161503245183,     0.14126329114027164,     0.14412847085805777,     0.14702726649759498,
+    0.14995978981060856,     0.15292615199615017,     0.1559264637078274,     0.15896083506088041,
+    0.16202937563911099,     0.16513219450166761,     0.16826940018969075,     0.17144110073282259,
+    0.17464740365558504,     0.17788841598362912,     0.18116424424986022,     0.184474994500441,
+    0.18782077230067787,     0.19120168274079138,     0.1946178304415758,     0.19806931955994886,
+    0.20155625379439707,     0.20507873639031693,     0.20863687014525575,     0.21223075741405523,
+    0.21586050011389926,     0.21952619972926921,     0.2232279573168085,     0.22696587351009836,
+    0.23074004852434915,     0.23455058216100522,     0.238397573812271,     0.24228112246555486,
+    0.24620132670783548,     0.25015828472995344,     0.25415209433082675,     0.25818285292159582,
+    0.26225065752969623,     0.26635560480286247,     0.27049779101306581,     0.27467731206038465,
+    0.2788942634768104,     0.28314874042999211,     0.28744083772691748,     0.29177064981753587,
+    0.29613827079832111,     0.3005437944157765,     0.30498731406988627,     0.30946892281750854,
+    0.31398871337571754,     0.31854677812509186,     0.32314320911295075,     0.32777809805654218,
+    0.33245153634617935,     0.33716361504833037,     0.34191442490866092,     0.3467040563550296,
+    0.35153259950043936,     0.35640014414594351,     0.3613067797835095,     0.36625259559883949,
+    0.37123768047414912,     0.3762621229909065,     0.38132601143253014,     0.38642943378704903,
+    0.39157247774972326,     0.39675523072562685,     0.40197777983219579,     0.4072402119017367,
+    0.41254261348390375,     0.41788507084813747,     0.42326766998607168,     0.42869049661390662,
+    0.43415363617474895,     0.43965717384091879,     0.44520119451622786,     0.45078578283822346,
+    0.45641102318040466,     0.46207699965440707,     0.46778379611215898,     0.47353149614800955,
+    0.4793201831008268,     0.48514994005607037,     0.49102084984783562,     0.49693299506087041,
+    0.50288645803256871,     0.50888132085493376,     0.51491766537652139,     0.5209955732043543,
+    0.52711512570581309,     0.53327640401050524,     0.53947948901210718,     0.5457244613701866,
+    0.55201140151200012,     0.55834038963426791,     0.56471150570492923,     0.57112482946487308,
+    0.57758044042965062,     0.5840784178911641,     0.59061884091933692,     0.59720178836376336,
+    0.60382733885533779,     0.61049557080786476,     0.61720656241965111,     0.62396039167507611,
+    0.63075713634614683,     0.63759687399403264,     0.64447968197058214,     0.65140563741982416,
+    0.65837481727944847,     0.66538729828227205,     0.67244315695768753,     0.67954246963309384,
+    0.6866853124353135,     0.69387176129198991,     0.70110189193297312,     0.70837577989168676,
+    0.71569350050648073,     0.72305512892196933,     0.73046074009035367,     0.73791040877273084,
+    0.74540420954038744,     0.75294221677607787,     0.76052450467529242,     0.76815114724750699,
+    0.7758222183174236,     0.78353779152619352,     0.79129794033263023,     0.79910273801440901,
+    0.8069522576692516,     0.81484657221610124,     0.82278575439628354,     0.83076987677465464,
+    0.83879901174074001,     0.84687323150985805,     0.85499260812423383,     0.86315721345410235,
+    0.87136711919879717,     0.87962239688783173,     0.88792311788196632,     0.89626935337426639,
+    0.90466117439114957,     0.9130986517934192,     0.92158185627729461,     0.93011085837542373,
+    0.938685728457888,     0.94730653673319987,     0.95597335324928612,     0.96468624789446511,
+    0.97344529039841254,     0.98225055033311715,     0.99110209711382979,     1
+};
+
 static double lotus_linearize_channel(uint8_t ch) {
-    double s = (double)ch / 255.0;
-    if (s <= 0.04045) {
-        return s / 12.92;
-    }
-    return pow((s + 0.055) / 1.055, 2.4);
+    return kSrgbLinearLut[ch];
 }
 
 double lotus_theme_rel_luminance(uint32_t rgb) {
@@ -209,9 +272,9 @@ void lotus_theme_compute_tokens(
     lotus_derive_accent_solid(base, &accent_solid, &accent_fg);
     uint32_t accent_text = lotus_derive_accent_text(base, bg_surface, is_dark);
 
-    uint8_t br = LOTUS_COLOR_R(base);
-    uint8_t bg = LOTUS_COLOR_G(base);
-    uint8_t bb = LOTUS_COLOR_B(base);
+    uint8_t br = LOTUS_COLOR_R(accent_solid);
+    uint8_t bg = LOTUS_COLOR_G(accent_solid);
+    uint8_t bb = LOTUS_COLOR_B(accent_solid);
 
     out_tokens->bg_window          = bg_window;
     out_tokens->bg_surface         = bg_surface;
@@ -295,13 +358,14 @@ bool lotus_theme_format_hex(uint32_t rgb, char *out_buf, size_t buf_size) {
 
 bool lotus_theme_format_rgba(uint32_t rgba, char *out_buf, size_t buf_size) {
     if (!out_buf || buf_size < 28) return false;
-    double alpha = (double)LOTUS_COLOR_A(rgba) / 255.0;
+    unsigned alpha_pct = (unsigned)(((uint32_t)LOTUS_COLOR_A(rgba) * 100u + 127u) / 255u);
     int written = snprintf(
-        out_buf, buf_size, "rgba(%u, %u, %u, %.2f)",
+        out_buf, buf_size, "rgba(%u, %u, %u, %u.%02u)",
         (unsigned)LOTUS_COLOR_R(rgba),
         (unsigned)LOTUS_COLOR_G(rgba),
         (unsigned)LOTUS_COLOR_B(rgba),
-        alpha
+        alpha_pct / 100u,
+        alpha_pct % 100u
     );
     return written > 0 && (size_t)written < buf_size;
 }
@@ -337,35 +401,58 @@ static size_t lotus_trim_copy(const char *src, size_t len, char *dst, size_t dst
 static bool lotus_apply_theme_kv(const char *key, const char *val, LotusThemeConfig *cfg) {
     if (!key || !val || !cfg) return false;
 
-    if (lotus_ascii_ieq(key, "THEME") || lotus_ascii_ieq(key, "theme")) {
+    if (lotus_ascii_ieq(key, "THEME")) {
         if (lotus_ascii_ieq(val, "dark")) cfg->theme = LOTUS_THEME_DARK;
         else if (lotus_ascii_ieq(val, "light")) cfg->theme = LOTUS_THEME_LIGHT;
         else cfg->theme = LOTUS_THEME_AUTO;
         return true;
     }
-    if (lotus_ascii_ieq(key, "ACCENT_SOURCE") || lotus_ascii_ieq(key, "accent_source")) {
+    if (lotus_ascii_ieq(key, "ACCENT_SOURCE")) {
         if (lotus_ascii_ieq(val, "lotus")) cfg->accent_source = LOTUS_ACCENT_LOTUS;
         else if (lotus_ascii_ieq(val, "custom")) cfg->accent_source = LOTUS_ACCENT_CUSTOM;
         else cfg->accent_source = LOTUS_ACCENT_SYSTEM;
         return true;
     }
-    if (lotus_ascii_ieq(key, "ACCENT_CUSTOM_HEX") || lotus_ascii_ieq(key, "accent_custom_hex")) {
+    if (lotus_ascii_ieq(key, "ACCENT_CUSTOM_HEX")) {
         uint32_t parsed = 0;
         if (lotus_theme_parse_hex(val, &parsed)) {
             cfg->accent_custom_rgb = parsed;
         }
         return true;
     }
-    if (lotus_ascii_ieq(key, "SURFACE_STYLE") || lotus_ascii_ieq(key, "surface_style")) {
+    if (lotus_ascii_ieq(key, "SURFACE_STYLE")) {
         if (lotus_ascii_ieq(val, "solid")) cfg->surface_style = LOTUS_SURFACE_SOLID;
         else cfg->surface_style = LOTUS_SURFACE_ADAPTIVE;
         return true;
     }
-    if (lotus_ascii_ieq(key, "TINT_BADGE_ICON") || lotus_ascii_ieq(key, "tint_badge_icon")) {
+    if (lotus_ascii_ieq(key, "TINT_BADGE_ICON")) {
         cfg->tint_badge_icon = lotus_ascii_ieq(val, "true") || strcmp(val, "1") == 0;
         return true;
     }
     return false;
+}
+
+static size_t lotus_strip_unquoted_comment_len(const char *s) {
+    if (!s) return 0;
+    char quote = '\0';
+    bool saw_non_ws = false;
+    size_t i = 0;
+    for (; s[i] != '\0'; i++) {
+        char c = s[i];
+        if (quote != '\0') {
+            if (c == quote) quote = '\0';
+        } else {
+            if (c == '"' || c == '\'') {
+                saw_non_ws = true;
+                quote = c;
+            } else if (c == '#' && saw_non_ws && i > 0 && isspace((unsigned char)s[i - 1])) {
+                break;
+            } else if (!isspace((unsigned char)c)) {
+                saw_non_ws = true;
+            }
+        }
+    }
+    return i;
 }
 
 bool lotus_theme_config_parse_env_line(const char *line, LotusThemeConfig *cfg) {
@@ -378,19 +465,68 @@ bool lotus_theme_config_parse_env_line(const char *line, LotusThemeConfig *cfg) 
 
     char key[64];
     char val[128];
+    size_t val_raw_len = lotus_strip_unquoted_comment_len(eq + 1);
     lotus_trim_copy(line, (size_t)(eq - line), key, sizeof(key));
-    lotus_trim_copy(eq + 1, strlen(eq + 1), val, sizeof(val));
+    lotus_trim_copy(eq + 1, val_raw_len, val, sizeof(val));
     return lotus_apply_theme_kv(key, val, cfg);
+}
+
+static FILE *lotus_theme_fopen_utf8(const char *path, const char *mode) {
+    if (!path || !mode) return NULL;
+#ifdef _WIN32
+    int wplen = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    int wmlen = MultiByteToWideChar(CP_UTF8, 0, mode, -1, NULL, 0);
+    if (wplen <= 0 || wmlen <= 0) return NULL;
+    wchar_t wpath_stack[512];
+    wchar_t wmode_stack[16];
+    wchar_t *wpath = wpath_stack;
+    wchar_t *wmode = wmode_stack;
+    if (wplen > (int)(sizeof(wpath_stack) / sizeof(wpath_stack[0]))) {
+        wpath = (wchar_t *)malloc((size_t)wplen * sizeof(wchar_t));
+        if (!wpath) return NULL;
+    }
+    if (wmlen > (int)(sizeof(wmode_stack) / sizeof(wmode_stack[0]))) {
+        wmode = (wchar_t *)malloc((size_t)wmlen * sizeof(wchar_t));
+        if (!wmode) {
+            if (wpath != wpath_stack) free(wpath);
+            return NULL;
+        }
+    }
+    FILE *fp = NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, wplen) > 0 &&
+        MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, wmlen) > 0) {
+        fp = _wfopen(wpath, wmode);
+    }
+    if (wpath != wpath_stack) free(wpath);
+    if (wmode != wmode_stack) free(wmode);
+    return fp;
+#else
+    return fopen(path, mode);
+#endif
 }
 
 bool lotus_theme_config_load_env_file(const char *path, LotusThemeConfig *out_cfg) {
     if (!path || !out_cfg) return false;
-    FILE *fp = fopen(path, "r");
+    FILE *fp = lotus_theme_fopen_utf8(path, "r");
     if (!fp) return false;
 
     char line[512];
-    while (fgets(line, sizeof(line), fp)) {
-        lotus_theme_config_parse_env_line(line, out_cfg);
+    bool first_line = true;
+    while (memset(line, 0, sizeof(line)), fgets(line, sizeof(line), fp)) {
+        if (memchr(line, '\n', sizeof(line)) == NULL && !feof(fp)) {
+            int ch_drain;
+            while ((ch_drain = fgetc(fp)) != EOF && ch_drain != '\n') {}
+        }
+        const char *start = line;
+        if (first_line) {
+            first_line = false;
+            if ((unsigned char)start[0] == 0xEFu &&
+                (unsigned char)start[1] == 0xBBu &&
+                (unsigned char)start[2] == 0xBFu) {
+                start += 3;
+            }
+        }
+        lotus_theme_config_parse_env_line(start, out_cfg);
     }
     fclose(fp);
     return true;
@@ -420,7 +556,7 @@ static const char *lotus_read_json_string(const char *p, char *out, size_t cap) 
 
 bool lotus_theme_config_load_json_file(const char *path, LotusThemeConfig *out_cfg) {
     if (!path || !out_cfg) return false;
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = lotus_theme_fopen_utf8(path, "rb");
     if (!fp) return false;
 
     if (fseek(fp, 0, SEEK_END) != 0) {
@@ -493,7 +629,9 @@ bool lotus_theme_config_load_json_file(const char *path, LotusThemeConfig *out_c
                     p++;
                 }
                 val[vi] = '\0';
-                lotus_apply_theme_kv(key, val, out_cfg);
+                if (!lotus_ascii_ieq(val, "null")) {
+                    lotus_apply_theme_kv(key, val, out_cfg);
+                }
             }
         } else if (*p == '"') {
             const char *after = lotus_read_json_string(p, NULL, 0);
@@ -506,6 +644,76 @@ bool lotus_theme_config_load_json_file(const char *path, LotusThemeConfig *out_c
 
     free(buf);
     return true;
+}
+
+#ifdef _WIN32
+static SRWLOCK g_win_os_cache_lock = SRWLOCK_INIT;
+static bool g_win_os_cache_valid = false;
+static uint64_t g_win_os_cache_gen = 0;
+static LotusWinOsTheme g_win_os_cache = {0};
+
+static uint32_t lotus_win_sys_color_rgb(int idx) {
+    COLORREF c = GetSysColor(idx);
+    return ((uint32_t)GetRValue(c) << 16) |
+           ((uint32_t)GetGValue(c) << 8) |
+           (uint32_t)GetBValue(c);
+}
+
+void lotus_theme_invalidate_win_os_cache(void) {
+    AcquireSRWLockExclusive(&g_win_os_cache_lock);
+    g_win_os_cache_valid = false;
+    g_win_os_cache_gen++;
+    ReleaseSRWLockExclusive(&g_win_os_cache_lock);
+}
+#endif
+
+void lotus_theme_apply_high_contrast_palette(
+    uint32_t hc_bg,
+    uint32_t hc_fg,
+    uint32_t hc_hi,
+    uint32_t hc_hi_fg,
+    uint32_t hc_btn_bg,
+    uint32_t hc_btn_fg,
+    uint32_t hc_muted,
+    uint32_t hc_border,
+    LotusThemeTokens *out_tokens
+) {
+    if (!out_tokens) return;
+    if (hc_border == hc_bg) hc_border = hc_fg;
+
+    const bool hc_dark = (lotus_theme_rel_luminance(hc_bg) < 0.25);
+    out_tokens->is_dark = hc_dark;
+    out_tokens->bg_window = hc_bg;
+    out_tokens->bg_surface = hc_bg;
+    out_tokens->bg_elevated = hc_btn_bg;
+    out_tokens->bg_input = hc_bg;
+    /* Keep text_primary (hc_fg) strictly >= 4.5:1 readable against bg_hover (never overwrite with hc_hi!) */
+    if (lotus_theme_contrast_ratio(hc_fg, hc_btn_bg) >= LOTUS_THEME_WCAG_AA_MIN && hc_btn_bg != hc_bg) {
+        out_tokens->bg_hover = hc_btn_bg;
+    } else {
+        out_tokens->bg_hover = hc_bg;
+    }
+    out_tokens->text_primary = hc_fg;
+    out_tokens->text_secondary = hc_btn_fg;
+    out_tokens->switch_off = hc_muted;
+    out_tokens->accent_solid = hc_hi;
+    out_tokens->accent_fg = hc_hi_fg;
+    out_tokens->accent_text = (lotus_theme_contrast_ratio(hc_hi, hc_bg) >= LOTUS_THEME_WCAG_AA_MIN)
+        ? hc_hi
+        : lotus_derive_accent_text(hc_hi, hc_bg, hc_dark);
+    out_tokens->base_accent = hc_hi;
+    out_tokens->danger = lotus_derive_accent_text(hc_dark ? 0xFF6B6Bu : 0xB00020u, hc_bg, hc_dark);
+    if (lotus_theme_contrast_ratio(out_tokens->danger, hc_bg) < LOTUS_THEME_WCAG_AA_MIN) {
+        out_tokens->danger = hc_fg;
+    }
+    out_tokens->border_rgba = LOTUS_RGBA(
+        LOTUS_COLOR_R(hc_border), LOTUS_COLOR_G(hc_border), LOTUS_COLOR_B(hc_border), 255);
+    out_tokens->border_strong_rgba = LOTUS_RGBA(
+        LOTUS_COLOR_R(hc_hi), LOTUS_COLOR_G(hc_hi), LOTUS_COLOR_B(hc_hi), 255);
+    out_tokens->accent_subtle_rgba = LOTUS_RGBA(
+        LOTUS_COLOR_R(hc_hi), LOTUS_COLOR_G(hc_hi), LOTUS_COLOR_B(hc_hi), 72);
+    out_tokens->accent_border_rgba = LOTUS_RGBA(
+        LOTUS_COLOR_R(hc_hi), LOTUS_COLOR_G(hc_hi), LOTUS_COLOR_B(hc_hi), 220);
 }
 
 void lotus_theme_resolve_from_config(
@@ -524,14 +732,40 @@ void lotus_theme_resolve_from_config(
 
     bool is_dark = false;
     uint32_t base_accent = LOTUS_THEME_BRAND_RGB;
+    bool need_os = (local_cfg.theme == LOTUS_THEME_AUTO) || (local_cfg.accent_source == LOTUS_ACCENT_SYSTEM);
 
 #ifdef _WIN32
-    LotusWinOsTheme os_info;
-    lotus_theme_read_win_os(&os_info);
-    bool os_dark = for_system_tray ? os_info.system_dark : os_info.apps_dark;
-    uint32_t os_accent = os_info.accent_rgb;
+    bool os_dark = false;
+    uint32_t os_accent = LOTUS_THEME_BRAND_RGB;
+    if (need_os) {
+        LotusWinOsTheme snap;
+        bool valid = false;
+        uint64_t captured_gen = 0;
+        AcquireSRWLockShared(&g_win_os_cache_lock);
+        captured_gen = g_win_os_cache_gen;
+        if (g_win_os_cache_valid) {
+            snap = g_win_os_cache;
+            valid = true;
+        }
+        ReleaseSRWLockShared(&g_win_os_cache_lock);
+
+        if (!valid) {
+            LotusWinOsTheme fresh;
+            lotus_theme_read_win_os(&fresh);
+            AcquireSRWLockExclusive(&g_win_os_cache_lock);
+            if (g_win_os_cache_gen == captured_gen) {
+                g_win_os_cache = fresh;
+                g_win_os_cache_valid = true;
+            }
+            snap = fresh;
+            ReleaseSRWLockExclusive(&g_win_os_cache_lock);
+        }
+        os_dark = for_system_tray ? snap.system_dark : snap.apps_dark;
+        os_accent = snap.accent_rgb;
+    }
 #else
     (void)for_system_tray;
+    (void)need_os;
     bool os_dark = false;
     uint32_t os_accent = LOTUS_THEME_BRAND_RGB;
 #endif
@@ -554,6 +788,26 @@ void lotus_theme_resolve_from_config(
 
     bool adaptive = (local_cfg.surface_style != LOTUS_SURFACE_SOLID);
     lotus_theme_compute_tokens(is_dark, base_accent, adaptive, out_tokens);
+
+#ifdef _WIN32
+    HIGHCONTRASTW hc;
+    memset(&hc, 0, sizeof(hc));
+    hc.cbSize = sizeof(hc);
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) &&
+        (hc.dwFlags & HCF_HIGHCONTRASTON) != 0) {
+        lotus_theme_apply_high_contrast_palette(
+            lotus_win_sys_color_rgb(COLOR_WINDOW),
+            lotus_win_sys_color_rgb(COLOR_WINDOWTEXT),
+            lotus_win_sys_color_rgb(COLOR_HIGHLIGHT),
+            lotus_win_sys_color_rgb(COLOR_HIGHLIGHTTEXT),
+            lotus_win_sys_color_rgb(COLOR_BTNFACE),
+            lotus_win_sys_color_rgb(COLOR_BTNTEXT),
+            lotus_win_sys_color_rgb(COLOR_GRAYTEXT),
+            lotus_win_sys_color_rgb(COLOR_WINDOWFRAME),
+            out_tokens
+        );
+    }
+#endif
 }
 
 #ifdef _WIN32
@@ -601,13 +855,31 @@ bool lotus_theme_read_win_os(LotusWinOsTheme *out_info) {
         ? lotus_theme_abgr_to_rgb((uint32_t)raw_dw)
         : LOTUS_THEME_BRAND_RGB;
 
-    out_info->apps_theme_found = lotus_read_hkcu_dword(kPersonalizeSubkey, L"AppsUseLightTheme", &raw_dw);
-    out_info->apps_dark = out_info->apps_theme_found ? (raw_dw == 0) : false;
+    out_info->apps_theme_found = false;
+    out_info->apps_dark = false;
+    out_info->system_theme_found = false;
+    out_info->system_dark = false;
 
-    out_info->system_theme_found = lotus_read_hkcu_dword(kPersonalizeSubkey, L"SystemUsesLightTheme", &raw_dw);
-    out_info->system_dark = out_info->system_theme_found
-        ? (raw_dw == 0)
-        : (out_info->apps_theme_found ? out_info->apps_dark : false);
+    HKEY hpers = NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kPersonalizeSubkey, 0, KEY_READ, &hpers) == ERROR_SUCCESS) {
+        DWORD type = 0;
+        DWORD size = sizeof(raw_dw);
+        if (RegQueryValueExW(hpers, L"AppsUseLightTheme", NULL, &type, (LPBYTE)&raw_dw, &size) == ERROR_SUCCESS &&
+            type == REG_DWORD && size == sizeof(DWORD)) {
+            out_info->apps_theme_found = true;
+            out_info->apps_dark = (raw_dw == 0);
+        }
+        size = sizeof(raw_dw);
+        if (RegQueryValueExW(hpers, L"SystemUsesLightTheme", NULL, &type, (LPBYTE)&raw_dw, &size) == ERROR_SUCCESS &&
+            type == REG_DWORD && size == sizeof(DWORD)) {
+            out_info->system_theme_found = true;
+            out_info->system_dark = (raw_dw == 0);
+        }
+        RegCloseKey(hpers);
+    }
+    if (!out_info->system_theme_found && out_info->apps_theme_found) {
+        out_info->system_dark = out_info->apps_dark;
+    }
 
     return out_info->accent_found || out_info->apps_theme_found || out_info->system_theme_found;
 }

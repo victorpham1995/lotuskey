@@ -263,11 +263,141 @@ static void test_anti_slop_neutral_surfaces(void) {
     }
 }
 
+static void test_goi_f_rgba_and_accent_tokens(void) {
+    char rgba_buf[48];
+    check_true(
+        lotus_theme_format_rgba(LOTUS_RGBA(216, 27, 96, 255), rgba_buf, sizeof(rgba_buf)) &&
+            strcmp(rgba_buf, "rgba(216, 27, 96, 1.00)") == 0,
+        "format_rgba dot decimal exact"
+    );
+
+    LotusThemeTokens tok;
+    lotus_theme_compute_tokens(true, 0x001122u, true, &tok);
+    uint8_t ar = LOTUS_COLOR_R(tok.accent_solid);
+    uint8_t ag = LOTUS_COLOR_G(tok.accent_solid);
+    uint8_t ab = LOTUS_COLOR_B(tok.accent_solid);
+    check_true(
+        LOTUS_COLOR_R(tok.accent_subtle_rgba) == ar &&
+            LOTUS_COLOR_G(tok.accent_subtle_rgba) == ag &&
+            LOTUS_COLOR_B(tok.accent_subtle_rgba) == ab,
+        "accent_subtle_rgba RGB derived from adapted accent_solid"
+    );
+    check_true(
+        LOTUS_COLOR_R(tok.accent_border_rgba) == ar &&
+            LOTUS_COLOR_G(tok.accent_border_rgba) == ag &&
+            LOTUS_COLOR_B(tok.accent_border_rgba) == ab,
+        "accent_border_rgba RGB derived from adapted accent_solid"
+    );
+}
+
+static void test_package_i_theme_hc_and_bom(void) {
+    /* 1. Alpha blend check */
+    uint32_t blended = lotus_theme_alpha_blend(LOTUS_RGBA(255, 255, 255, 255), 0x000000u);
+    check_true(blended == 0xFFFFFFu, "alpha_blend opaque white over black == #FFFFFF");
+    uint32_t transparent = lotus_theme_alpha_blend(LOTUS_RGBA(255, 0, 0, 0), 0x123456u);
+    check_true(transparent == 0x123456u, "alpha_blend 0 alpha returns background");
+
+    /* 2. High Contrast Black & White WCAG AA compliance */
+    LotusThemeTokens hc_black;
+    lotus_theme_compute_tokens(false, 0x0078D4u, false, &hc_black);
+    lotus_theme_apply_high_contrast_palette(
+        0x000000u, /* WINDOW */
+        0xFFFFFFu, /* WINDOWTEXT */
+        0x1AEBFFu, /* HIGHLIGHT (cyan on Win11 HC Black) */
+        0x000000u, /* HIGHLIGHTTEXT */
+        0x000000u, /* BTNFACE */
+        0xFFFFFFu, /* BTNTEXT */
+        0x3FF23Fu, /* GRAYTEXT */
+        0xFFFFFFu, /* WINDOWFRAME */
+        &hc_black
+    );
+    check_true(lotus_theme_contrast_ratio(hc_black.text_primary, hc_black.bg_hover) >= 4.5,
+               "HC Black text_primary on bg_hover meets WCAG AA (>= 4.5:1)");
+    check_true(lotus_theme_contrast_ratio(hc_black.danger, hc_black.bg_surface) >= 4.5,
+               "HC Black danger on bg_surface meets WCAG AA (>= 4.5:1)");
+
+    LotusThemeTokens hc_white;
+    lotus_theme_compute_tokens(true, 0xD81B60u, false, &hc_white);
+    lotus_theme_apply_high_contrast_palette(
+        0xFFFFFFu, 0x000000u, 0x37006Eu, 0xFFFFFFu,
+        0xF0F0F0u, 0x000000u, 0x600000u, 0x000000u,
+        &hc_white
+    );
+    check_true(lotus_theme_contrast_ratio(hc_white.text_primary, hc_white.bg_hover) >= 4.5,
+               "HC White text_primary on bg_hover meets WCAG AA (>= 4.5:1)");
+    check_true(lotus_theme_contrast_ratio(hc_white.danger, hc_white.bg_surface) >= 4.5,
+               "HC White danger on bg_surface meets WCAG AA (>= 4.5:1)");
+
+    /* 3. UTF-8 BOM + >511 byte overlong line env loader */
+    const char *env_path = "test_tmp_theme_bom.env";
+    FILE *fp = fopen(env_path, "wb");
+    check_true(fp != NULL, "create temp theme env file");
+    if (fp) {
+        fprintf(fp, "\xef\xbb\xbfTHEME=\"dark\"\nEXCLUDED_APPS=\"");
+        for (int i = 0; i < 600; i++) fputc('a', fp);
+        fprintf(fp, "=bogus_tail\nSURFACE_STYLE=solid\n");
+        fclose(fp);
+        LotusThemeConfig cfg;
+        lotus_theme_config_defaults(&cfg);
+        check_true(lotus_theme_config_load_env_file(env_path, &cfg), "load BOM + overlong env file");
+        remove(env_path);
+        check_true(cfg.theme == LOTUS_THEME_DARK, "BOM stripped on line 1 so THEME=dark parses");
+        check_true(cfg.surface_style == LOTUS_SURFACE_SOLID, "SURFACE_STYLE=solid parses after drained overlong line");
+    }
+
+    /* 4. NULL pointer safety + cache invalidation */
+    lotus_theme_resolve_from_config(NULL, false, NULL);
+    lotus_theme_apply_high_contrast_palette(0, 0, 0, 0, 0, 0, 0, 0, NULL);
+#ifdef _WIN32
+    lotus_theme_invalidate_win_os_cache();
+#endif
+    check_true(true, "NULL and OS cache invalidation safety");
+}
+
+static void test_mnop_theme_fixes(void) {
+    /* 1. kSrgbLinearLut accuracy vs endpoints and reference contrast */
+    double c_bw = lotus_theme_contrast_ratio(0xFFFFFFu, 0x000000u);
+    check_true(c_bw > 20.999 && c_bw < 21.001, "LUT pure white/black contrast == 21.0");
+    double l_mid = lotus_theme_rel_luminance(0x808080u);
+    check_true(l_mid > 0.215 && l_mid < 0.2165, "LUT #808080 luminance ~= 0.21586");
+
+    /* 2. .env comment stripping & JSON 'null' accent resilience */
+    const char *env_path = "tmp_theme_mnop_test.env";
+    FILE *fp = fopen(env_path, "w");
+    if (fp) {
+        fprintf(fp, "THEME=dark # trailing inline comment\nACCENT_CUSTOM_HEX= #123456\n");
+        fclose(fp);
+        LotusThemeConfig cfg;
+        lotus_theme_config_defaults(&cfg);
+        check_true(lotus_theme_config_load_env_file(env_path, &cfg), "load env with unquoted inline comment & spaced hex");
+        remove(env_path);
+        check_true(cfg.theme == LOTUS_THEME_DARK, "inline # comment stripped cleanly from THEME=dark");
+        check_true(cfg.accent_custom_rgb == 0x123456u, "ACCENT_CUSTOM_HEX= #123456 parsed cleanly despite leading space");
+    }
+
+    const char *json_path = "tmp_theme_mnop_test.json";
+    FILE *jfp = fopen(json_path, "w");
+    if (jfp) {
+        fprintf(jfp, "{\"theme\": \"light\", \"accent_custom_hex\": null}\n");
+        fclose(jfp);
+        LotusThemeConfig cfg;
+        lotus_theme_config_defaults(&cfg);
+        cfg.accent_custom_rgb = 0x112233u;
+        check_true(lotus_theme_config_load_json_file(json_path, &cfg), "load JSON with null accent_custom_hex");
+        remove(json_path);
+        check_true(cfg.theme == LOTUS_THEME_LIGHT, "JSON theme=light parsed");
+        check_true(cfg.accent_custom_rgb == 0x112233u, "JSON null does not clobber accent_custom_rgb");
+    }
+}
+
 int main(void) {
     test_wcag_extreme_accents();
     test_anti_slop_neutral_surfaces();
     test_luminance_and_hex_helpers();
     test_config_reader_helpers();
+    test_goi_f_rgba_and_accent_tokens();
+    test_package_i_theme_hc_and_bom();
+    test_mnop_theme_fixes();
 #ifdef _WIN32
     test_windows_os_reader_smoke();
 #endif

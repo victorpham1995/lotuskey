@@ -37,6 +37,26 @@ typedef enum {
     LOTUS_CASE_CAPITALIZE_FIRST = 4
 } LotusCaseTransform;
 
+static inline char lotus_ascii_tolower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static inline char lotus_ascii_toupper(char c) {
+    return (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c;
+}
+
+static inline bool lotus_ascii_isalpha(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static inline bool lotus_ascii_isdigit(char c) {
+    return (c >= '0' && c <= '9');
+}
+
+static inline bool lotus_ascii_isalnum(char c) {
+    return lotus_ascii_isalpha(c) || lotus_ascii_isdigit(c);
+}
+
 /* Input method mode resolution and hybrid Telex+VNI translation */
 lotuskey_input_method_t lotus_resolve_effective_input_method(int input_method_mode);
 bool lotus_is_vni_input_method(int input_method_mode);
@@ -52,6 +72,12 @@ bool lotus_prepare_typing_key(
     char in_key,
     char *out_effective_key,
     bool *out_is_word_char
+);
+bool lotus_apply_hybrid_vni_digit(
+    lotuskey_session_t session,
+    int input_method_mode,
+    char orig_digit,
+    bool *out_commit_digit
 );
 
 /* UTF-8, tone inspection, raw key reconstruction, and raw buffer helpers */
@@ -72,6 +98,14 @@ bool lotus_apply_initial_w_rule(
     lotuskey_session_t session,
     int input_method_mode,
     bool w2u_enabled,
+    char key
+);
+
+bool lotus_apply_quick_telex(
+    lotuskey_session_t session,
+    int input_method_mode,
+    bool quick_telex_enabled,
+    const char *raw_typed,
     char key
 );
 
@@ -144,6 +178,58 @@ void lotus_convert_text_bidirectional(
     char *out_buf,
     size_t out_cap
 );
+
+/* Macro trigger mode & custom hotkey contract (shared across Windows + Linux + C99 core) */
+typedef enum {
+    LOTUS_MACRO_TRIGGER_AUTO = 0,
+    LOTUS_MACRO_TRIGGER_HOTKEY = 1
+} LotusMacroTriggerMode;
+
+enum {
+    LOTUS_MOD_CTRL  = 1u << 0,
+    LOTUS_MOD_ALT   = 1u << 1,
+    LOTUS_MOD_SHIFT = 1u << 2
+};
+
+typedef enum {
+    LOTUS_HOTKEY_OK = 0,
+    LOTUS_HOTKEY_WARN = 1,
+    LOTUS_HOTKEY_ERR_INVALID = 2,
+    LOTUS_HOTKEY_ERR_PLAIN_ALNUM = 3,
+    LOTUS_HOTKEY_ERR_EDIT_NAV = 4,
+    LOTUS_HOTKEY_ERR_OS_RESERVED = 5
+} LotusHotkeyValidationStatus;
+
+typedef struct {
+    uint32_t mods;      /* LOTUS_MOD_CTRL | LOTUS_MOD_ALT | LOTUS_MOD_SHIFT */
+    uint32_t vk_code;   /* Portable Win32-compatible VK code */
+    char canonical[32]; /* Normalized key string, e.g. "Tab", "Ctrl+Space", "Alt+E" */
+} LotusMacroHotkey;
+
+int lotus_parse_macro_trigger_mode(const char *str);
+const char *lotus_macro_trigger_mode_name(int mode);
+bool lotus_macro_hotkey_parse(const char *str, LotusMacroHotkey *out);
+void lotus_macro_hotkey_format(uint32_t mods, uint32_t vk_code, char *out, size_t out_cap);
+void lotus_macro_hotkey_format_display(uint32_t mods, uint32_t vk_code, char *out, size_t out_cap);
+LotusHotkeyValidationStatus lotus_macro_hotkey_validate(uint32_t mods, uint32_t vk_code, bool win_held);
+bool lotus_macro_hotkey_matches(
+    const LotusMacroHotkey *hk,
+    uint32_t vk_code,
+    bool ctrl_held,
+    bool alt_held,
+    bool shift_held,
+    bool win_held
+);
+
+/* Hardened .env config line helpers (BOM strip, inline # strip, quote unwrapping) */
+bool lotus_env_parse_kv_line(
+    const char *line,
+    char *key_out,
+    size_t key_cap,
+    char *val_out,
+    size_t val_cap
+);
+bool lotus_env_parse_bool(const char *val, bool default_val);
 
 #ifdef __cplusplus
 }

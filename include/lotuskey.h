@@ -38,6 +38,17 @@ typedef enum {
     LOTUSKEY_GRAMMAR_SEN_FLEX = 1
 } lotuskey_grammar_profile_t;
 
+/// Modifier bitmask flags for lotuskey_feed_key().
+/// SHIFT and CAPSLOCK are non-blocking; CTRL, ALT, and SUPER cause passthrough.
+typedef enum {
+    LOTUSKEY_MOD_NONE     = 0u,
+    LOTUSKEY_MOD_SHIFT    = 1u << 0,
+    LOTUSKEY_MOD_CTRL     = 1u << 1,
+    LOTUSKEY_MOD_ALT      = 1u << 2,
+    LOTUSKEY_MOD_SUPER    = 1u << 3,
+    LOTUSKEY_MOD_CAPSLOCK = 1u << 4
+} lotuskey_modifier_flags_t;
+
 /// Result action returned after feeding a keystroke to the session
 typedef enum {
     LOTUSKEY_ACTION_PASSTHROUGH = 0, // Key not handled; let host application process it
@@ -94,7 +105,10 @@ LOTUSKEY_API int32_t lotuskey_feed_char(lotuskey_session_t session, uint32_t cod
 /// Returns the resulting action code (0..4).
 LOTUSKEY_API int32_t lotuskey_feed_backspace(lotuskey_session_t session);
 
-/// Feeds a full key event with scan code, ASCII char, and modifier flags.
+/// Feeds a full key event with platform key code, ASCII char, and lotuskey_modifier_flags_t mask.
+/// Keys with LOTUSKEY_MOD_SHIFT or LOTUSKEY_MOD_CAPSLOCK are processed normally;
+/// keys with CTRL/ALT/SUPER or any unknown high modifier bit return LOTUSKEY_ACTION_PASSTHROUGH.
+/// Recognizes Backspace across Win32 (0x08), X11 (0xFF08), Linux evdev (14), and macOS (0x33).
 /// Returns the resulting action code (0..4).
 LOTUSKEY_API int32_t lotuskey_feed_key(
     lotuskey_session_t session,

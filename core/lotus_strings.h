@@ -97,6 +97,21 @@ typedef enum LotusStringId {
 
     /* Shortcuts (Gõ tắt) & Inline Validation */
     LOTUS_STR_OPT_MACRO_ENABLE,
+    LOTUS_STR_LBL_MACRO_TRIGGER_MODE,
+    LOTUS_STR_MACRO_MODE_AUTO,
+    LOTUS_STR_MACRO_MODE_HOTKEY,
+    LOTUS_STR_LBL_MACRO_TRIGGER_KEY,
+    LOTUS_STR_MACRO_KEY_CHANGE,
+    LOTUS_STR_MACRO_KEY_RECORDING,
+    LOTUS_STR_BTN_MACRO_KEY_RESET,
+    LOTUS_STR_LBL_MACRO_KEY_PRESETS,
+    LOTUS_STR_HINT_MACRO_AUTO,
+    LOTUS_STR_HINT_MACRO_HOTKEY,
+    LOTUS_STR_ERR_HOTKEY_PLAIN_ALNUM,
+    LOTUS_STR_ERR_HOTKEY_EDIT_NAV,
+    LOTUS_STR_ERR_HOTKEY_OS_RESERVED,
+    LOTUS_STR_ERR_HOTKEY_INVALID,
+    LOTUS_STR_WARN_HOTKEY_OVERLAP,
     LOTUS_STR_OPT_MACRO_CAP,
     LOTUS_STR_OPT_MACRO_OFF,
     LOTUS_STR_BTN_MACRO_ADD,
@@ -161,6 +176,13 @@ typedef enum LotusStringId {
     LOTUS_STR_CONV_COPY,
     LOTUS_STR_CONV_STATUS_READY,
     LOTUS_STR_CONV_STATUS_EMPTY,
+    LOTUS_STR_CONV_STATUS_WRITE_ERR,
+    LOTUS_STR_CONV_CASE,
+    LOTUS_STR_CASE_NONE,
+    LOTUS_STR_CASE_UPPER,
+    LOTUS_STR_CASE_LOWER,
+    LOTUS_STR_CASE_TITLE,
+    LOTUS_STR_CASE_CAP_FIRST,
 
     /* Anti-Slop Icon & Off-Pair Labels */
     LOTUS_STR_IC_VN_FLAG,
@@ -250,6 +272,21 @@ static inline const char *lotus_str(LotusLang lang, LotusStringId id) {
             "Nhấn ` mở menu nhanh (gõ `` để nhập `)",               /* OPT_GRAVE_MENU */
 
             "Bật gõ tắt",                                           /* OPT_MACRO_ENABLE */
+            "Cách kích hoạt:",                                      /* LBL_MACRO_TRIGGER_MODE */
+            "Tự động",                                              /* MACRO_MODE_AUTO */
+            "Phím tắt",                                             /* MACRO_MODE_HOTKEY */
+            "Phím kích hoạt:",                                      /* LBL_MACRO_TRIGGER_KEY */
+            "Bấm để đổi",                                           /* MACRO_KEY_CHANGE */
+            "Nhấn phím hoặc tổ hợp... (Esc hủy)",                   /* MACRO_KEY_RECORDING */
+            "Đặt lại",                                              /* BTN_MACRO_KEY_RESET */
+            "Gợi ý nhanh:",                                         /* LBL_MACRO_KEY_PRESETS */
+            "Tự bung khi gõ Space, Enter, Tab hoặc dấu câu.",       /* HINT_MACRO_AUTO */
+            "Chỉ bung khi khớp từ; không khớp sẽ giữ nguyên phím.", /* HINT_MACRO_HOTKEY */
+            "Không dùng phím chữ/số đơn lẻ; hãy kết hợp thêm Ctrl hoặc Alt.", /* ERR_HOTKEY_PLAIN_ALNUM */
+            "Không dùng phím soạn thảo/điều hướng làm phím kích hoạt.", /* ERR_HOTKEY_EDIT_NAV */
+            "Không dùng phím tắt hệ điều hành (Win, Alt + Tab, Alt + F4).", /* ERR_HOTKEY_OS_RESERVED */
+            "Phím này không hợp lệ; hãy chọn phím khác hoặc thêm Ctrl/Alt.", /* ERR_HOTKEY_INVALID */
+            "Lưu ý: Tổ hợp này có thể trùng phím tắt hệ thống hoặc đổi Việt/Anh.", /* WARN_HOTKEY_OVERLAP */
             "Tự động viết hoa theo từ gõ tắt",                      /* OPT_MACRO_CAP */
             "Gõ tắt cả khi tắt tiếng Việt",                         /* OPT_MACRO_OFF */
             "Thêm / Sửa",                                           /* BTN_MACRO_ADD */
@@ -294,7 +331,7 @@ static inline const char *lotus_str(LotusLang lang, LotusStringId id) {
             "Âm thanh thông báo",                                   /* OPT_SOUND_ENABLED */
             "Tăng tương thích app",                                 /* OPT_USE_IME */
             "Trình duyệt web",                                      /* OPT_IME_BROWSER */
-            "Ứng dụng Microsoft Store",                             /* OPT_IME_UWP */
+            "Ứng dụng Microsoft Store",                            /* OPT_IME_UWP */
             "Trường hợp đặc biệt",                                  /* LBL_SPECIAL_CASES */
 
             "Gõ tiếng Việt",                                        /* QM_ENABLE_VN */
@@ -311,6 +348,13 @@ static inline const char *lotus_str(LotusLang lang, LotusStringId id) {
             "Sao chép kết quả",                                     /* CONV_COPY */
             "Sẵn sàng chuyển đổi qua lại giữa các bảng mã tiếng Việt.", /* CONV_STATUS_READY */
             "Bảng tạm hiện đang trống.",                            /* CONV_STATUS_EMPTY */
+            "Không ghi được vào bảng tạm. Thử lại sau.",            /* CONV_STATUS_WRITE_ERR */
+            "Chữ hoa / thường:",                                    /* CONV_CASE */
+            "Giữ nguyên",                                           /* CASE_NONE */
+            "CHỮ HOA",                                              /* CASE_UPPER */
+            "chữ thường",                                           /* CASE_LOWER */
+            "Hoa đầu từ",                                           /* CASE_TITLE */
+            "Viết hoa đầu câu",                                     /* CASE_CAP_FIRST */
 
             "Cờ Việt Nam",                                          /* IC_VN_FLAG */
             "Monogram L·K",                                         /* IC_MONOGRAM */
@@ -385,6 +429,21 @@ static inline const char *lotus_str(LotusLang lang, LotusStringId id) {
             "Press ` for Quick Menu (type `` for `)",               /* OPT_GRAVE_MENU */
 
             "Enable shortcuts",                                     /* OPT_MACRO_ENABLE */
+            "Trigger mode:",                                        /* LBL_MACRO_TRIGGER_MODE */
+            "Automatic",                                            /* MACRO_MODE_AUTO */
+            "Hotkey",                                               /* MACRO_MODE_HOTKEY */
+            "Trigger key:",                                         /* LBL_MACRO_TRIGGER_KEY */
+            "Click to set",                                         /* MACRO_KEY_CHANGE */
+            "Press key or combo... (Esc cancel)",                   /* MACRO_KEY_RECORDING */
+            "Reset",                                                /* BTN_MACRO_KEY_RESET */
+            "Quick presets:",                                       /* LBL_MACRO_KEY_PRESETS */
+            "Expands automatically on Space, Enter, Tab, or punctuation.", /* HINT_MACRO_AUTO */
+            "Expands only on match; passes through otherwise.",     /* HINT_MACRO_HOTKEY */
+            "Plain letters/digits are blocked; add Ctrl or Alt.",   /* ERR_HOTKEY_PLAIN_ALNUM */
+            "Editing and navigation keys cannot be used.",          /* ERR_HOTKEY_EDIT_NAV */
+            "OS-reserved shortcuts (Win, Alt + Tab, Alt + F4) are blocked.", /* ERR_HOTKEY_OS_RESERVED */
+            "Unsupported key; choose another key or add Ctrl/Alt.", /* ERR_HOTKEY_INVALID */
+            "Note: This shortcut may overlap with system or VI/EN toggle keys.", /* WARN_HOTKEY_OVERLAP */
             "Match uppercase / lowercase",                          /* OPT_MACRO_CAP */
             "Allow shortcuts when Vietnamese is off",               /* OPT_MACRO_OFF */
             "Add / Update",                                         /* BTN_MACRO_ADD */
@@ -446,6 +505,13 @@ static inline const char *lotus_str(LotusLang lang, LotusStringId id) {
             "Copy result",                                          /* CONV_COPY */
             "Ready to convert between Vietnamese charsets.",        /* CONV_STATUS_READY */
             "Clipboard is empty.",                                  /* CONV_STATUS_EMPTY */
+            "Could not write to clipboard. Try again.",             /* CONV_STATUS_WRITE_ERR */
+            "Letter case:",                                         /* CONV_CASE */
+            "Keep original",                                        /* CASE_NONE */
+            "UPPERCASE",                                            /* CASE_UPPER */
+            "lowercase",                                            /* CASE_LOWER */
+            "Title Case",                                           /* CASE_TITLE */
+            "Sentence case",                                        /* CASE_CAP_FIRST */
 
             "Vietnam Flag",                                         /* IC_VN_FLAG */
             "Monogram L·K",                                         /* IC_MONOGRAM */

@@ -641,6 +641,44 @@ int main(int argc, char *argv[]) {
         check_golden("Golden classic 'hoaf' == hòa", &pre, &src, sa, sb, "h\xc3\xb2" "a");
         pre.reset(sa); src.reset(sb);
 
+        /* VNI golden + Quick Telex golden */
+        pre.set_input(sa, LOTUSKEY_INPUT_VNI); src.set_input(sb, LOTUSKEY_INPUT_VNI);
+        type_string(&pre, sa, "vie65t"); type_string(&src, sb, "vie65t");
+        check_golden("Golden VNI 'vie65t' == việt", &pre, &src, sa, sb, "vi\xe1\xbb\x87" "t");
+        pre.reset(sa); src.reset(sb);
+
+        pre.set_input(sa, LOTUSKEY_INPUT_TELEX); src.set_input(sb, LOTUSKEY_INPUT_TELEX);
+        pre.set_quick(sa, true); src.set_quick(sb, true);
+        type_string(&pre, sa, "ccao2"); type_string(&src, sb, "ccao2");
+        pre.reset(sa); src.reset(sb);
+        type_string(&pre, sa, "ccao"); type_string(&src, sb, "ccao");
+        check_golden("Golden Quick Telex 'ccao' == chao", &pre, &src, sa, sb, "chao");
+        pre.reset(sa); src.reset(sb);
+
+        /* feed_key SHIFT|CAPSLOCK + Linux X11/evdev Backspace + raw_text + NULL feed_char_ex */
+        pre.feed_key(sa, 0, 'A', LOTUSKEY_MOD_SHIFT);
+        pre.feed_key(sa, 0, 'S', LOTUSKEY_MOD_CAPSLOCK);
+        src.feed_key(sb, 0, 'A', LOTUSKEY_MOD_SHIFT);
+        src.feed_key(sb, 0, 'S', LOTUSKEY_MOD_CAPSLOCK);
+        check_golden("feed_key SHIFT|CAPSLOCK 'AS' == Á", &pre, &src, sa, sb, "\xc3\x81");
+        check_raw("feed_key raw == 'AS'", &pre, &src, sa, sb);
+        pre.feed_key(sa, 0xFF08u, '\0', 0);
+        src.feed_key(sb, 0xFF08u, '\0', 0);
+        check_golden("feed_key X11 BackSpace -> 'A'", &pre, &src, sa, sb, "A");
+        pre.reset(sa); src.reset(sb);
+
+        /* NULL session feed_char_ex guard */
+        int32_t null_bs = 123;
+        const char *null_txt = "dirty";
+        int32_t null_act = pre.feed_char_ex(NULL, 'a', &null_bs, &null_txt);
+        if (null_act == LOTUSKEY_ACTION_PASSTHROUGH && null_bs == 0 && null_txt && null_txt[0] == '\0') {
+            printf("  [%s] %-40s\n", TEST_PASS, "NULL session feed_char_ex safe");
+            g_pass++;
+        } else {
+            printf("  [%s] %-40s act=%d bs=%d\n", TEST_FAIL, "NULL session feed_char_ex safe", null_act, null_bs);
+            g_fail++;
+        }
+
         pre.destroy(sa); src.destroy(sb);
     }
 

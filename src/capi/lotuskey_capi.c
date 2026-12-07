@@ -39,6 +39,13 @@ typedef union {
     uint64_t u64[2];
 } lk_xmm_t;
 
+typedef struct {
+    const void *ptr;
+#if UINTPTR_MAX == 0xFFFFFFFFu
+    uint32_t pad_hi;
+#endif
+} lk_ptr64_slot_t;
+
 static inline uint8_t lk_ld8(uint64_t a) {
     return *(const uint8_t *)(uintptr_t)a;
 }
@@ -1507,206 +1514,206 @@ LOTUSKEY_ALIGN32_PRE static const uint8_t lk_rodata[22816] LOTUSKEY_ALIGN32_POST
     0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
 };
 
-static const void * const lk_table_31700[50] = {
-    (const void *)(lk_rodata + 0x4990),
-    (const void *)(lk_rodata + 0x49a4),
-    (const void *)(lk_rodata + 0x49bc),
-    (const void *)(lk_rodata + 0x49d0),
-    (const void *)(lk_rodata + 0x49e4),
-    (const void *)(lk_rodata + 0x49fc),
-    (const void *)(lk_rodata + 0x4a14),
-    (const void *)(lk_rodata + 0x4a30),
-    (const void *)(lk_rodata + 0x4a44),
-    (const void *)(lk_rodata + 0x4a5c),
-    (const void *)(lk_rodata + 0x4a74),
-    (const void *)(lk_rodata + 0x4a88),
-    (const void *)(lk_rodata + 0x4aa0),
-    (const void *)(lk_rodata + 0x4abc),
-    (const void *)(lk_rodata + 0x4ad0),
-    (const void *)(lk_rodata + 0x4ae4),
-    (const void *)(lk_rodata + 0x4af8),
-    (const void *)(lk_rodata + 0x4b0c),
-    (const void *)(lk_rodata + 0x4b24),
-    (const void *)(lk_rodata + 0x4b38),
-    (const void *)(lk_rodata + 0x4b50),
-    (const void *)(lk_rodata + 0x4b6c),
-    (const void *)(lk_rodata + 0x4b84),
-    (const void *)(lk_rodata + 0x4b98),
-    (const void *)(lk_rodata + 0x4bb0),
-    (const void *)(lk_rodata + 0x4bc4),
-    (const void *)(lk_rodata + 0x4bdc),
-    (const void *)(lk_rodata + 0x4bf0),
-    (const void *)(lk_rodata + 0x4c08),
-    (const void *)(lk_rodata + 0x4c24),
-    (const void *)(lk_rodata + 0x4c3c),
-    (const void *)(lk_rodata + 0x4c50),
-    (const void *)(lk_rodata + 0x4c64),
-    (const void *)(lk_rodata + 0x4c78),
-    (const void *)(lk_rodata + 0x4c90),
-    (const void *)(lk_rodata + 0x4ca8),
-    (const void *)(lk_rodata + 0x4cc0),
-    (const void *)(lk_rodata + 0x4cdc),
-    (const void *)(lk_rodata + 0x4cf4),
-    (const void *)(lk_rodata + 0x4d10),
-    (const void *)(lk_rodata + 0x4d28),
-    (const void *)(lk_rodata + 0x4d44),
-    (const void *)(lk_rodata + 0x4d58),
-    (const void *)(lk_rodata + 0x4d70),
-    (const void *)(lk_rodata + 0x4d8c),
-    (const void *)(lk_rodata + 0x4da4),
-    (const void *)(lk_rodata + 0x4dc0),
-    (const void *)(lk_rodata + 0x4ddc),
-    (const void *)(lk_rodata + 0x4df8),
-    (const void *)(lk_rodata + 0x4e0c),
+static const lk_ptr64_slot_t lk_table_31700[50] = {
+    { (const void *)(lk_rodata + 0x4990) },
+    { (const void *)(lk_rodata + 0x49a4) },
+    { (const void *)(lk_rodata + 0x49bc) },
+    { (const void *)(lk_rodata + 0x49d0) },
+    { (const void *)(lk_rodata + 0x49e4) },
+    { (const void *)(lk_rodata + 0x49fc) },
+    { (const void *)(lk_rodata + 0x4a14) },
+    { (const void *)(lk_rodata + 0x4a30) },
+    { (const void *)(lk_rodata + 0x4a44) },
+    { (const void *)(lk_rodata + 0x4a5c) },
+    { (const void *)(lk_rodata + 0x4a74) },
+    { (const void *)(lk_rodata + 0x4a88) },
+    { (const void *)(lk_rodata + 0x4aa0) },
+    { (const void *)(lk_rodata + 0x4abc) },
+    { (const void *)(lk_rodata + 0x4ad0) },
+    { (const void *)(lk_rodata + 0x4ae4) },
+    { (const void *)(lk_rodata + 0x4af8) },
+    { (const void *)(lk_rodata + 0x4b0c) },
+    { (const void *)(lk_rodata + 0x4b24) },
+    { (const void *)(lk_rodata + 0x4b38) },
+    { (const void *)(lk_rodata + 0x4b50) },
+    { (const void *)(lk_rodata + 0x4b6c) },
+    { (const void *)(lk_rodata + 0x4b84) },
+    { (const void *)(lk_rodata + 0x4b98) },
+    { (const void *)(lk_rodata + 0x4bb0) },
+    { (const void *)(lk_rodata + 0x4bc4) },
+    { (const void *)(lk_rodata + 0x4bdc) },
+    { (const void *)(lk_rodata + 0x4bf0) },
+    { (const void *)(lk_rodata + 0x4c08) },
+    { (const void *)(lk_rodata + 0x4c24) },
+    { (const void *)(lk_rodata + 0x4c3c) },
+    { (const void *)(lk_rodata + 0x4c50) },
+    { (const void *)(lk_rodata + 0x4c64) },
+    { (const void *)(lk_rodata + 0x4c78) },
+    { (const void *)(lk_rodata + 0x4c90) },
+    { (const void *)(lk_rodata + 0x4ca8) },
+    { (const void *)(lk_rodata + 0x4cc0) },
+    { (const void *)(lk_rodata + 0x4cdc) },
+    { (const void *)(lk_rodata + 0x4cf4) },
+    { (const void *)(lk_rodata + 0x4d10) },
+    { (const void *)(lk_rodata + 0x4d28) },
+    { (const void *)(lk_rodata + 0x4d44) },
+    { (const void *)(lk_rodata + 0x4d58) },
+    { (const void *)(lk_rodata + 0x4d70) },
+    { (const void *)(lk_rodata + 0x4d8c) },
+    { (const void *)(lk_rodata + 0x4da4) },
+    { (const void *)(lk_rodata + 0x4dc0) },
+    { (const void *)(lk_rodata + 0x4ddc) },
+    { (const void *)(lk_rodata + 0x4df8) },
+    { (const void *)(lk_rodata + 0x4e0c) },
 };
 
-static const void * const lk_table_318a0[120] = {
-    (const void *)(lk_rodata + 0x4e24),
-    (const void *)(lk_rodata + 0x4e34),
-    (const void *)(lk_rodata + 0x4e50),
-    (const void *)(lk_rodata + 0x4e60),
-    (const void *)(lk_rodata + 0x4e70),
-    (const void *)(lk_rodata + 0x4f40),
-    (const void *)(lk_rodata + 0x55f4),
-    (const void *)(lk_rodata + 0x5358),
-    (const void *)(lk_rodata + 0x4e84),
-    (const void *)(lk_rodata + 0x4e94),
-    (const void *)(lk_rodata + 0x4ea4),
-    (const void *)(lk_rodata + 0x53d4),
-    (const void *)(lk_rodata + 0x4eb8),
-    (const void *)(lk_rodata + 0x4ed0),
-    (const void *)(lk_rodata + 0x57f8),
-    (const void *)(lk_rodata + 0x4ee4),
-    (const void *)(lk_rodata + 0x4ef4),
-    (const void *)(lk_rodata + 0x4f0c),
-    (const void *)(lk_rodata + 0x4f20),
-    (const void *)(lk_rodata + 0x4f34),
-    (const void *)(lk_rodata + 0x5818),
-    (const void *)(lk_rodata + 0x4f4c),
-    (const void *)(lk_rodata + 0x4f68),
-    (const void *)(lk_rodata + 0x4f7c),
-    (const void *)(lk_rodata + 0x4f90),
-    (const void *)(lk_rodata + 0x4fa4),
-    (const void *)(lk_rodata + 0x4fb4),
-    (const void *)(lk_rodata + 0x4fc8),
-    (const void *)(lk_rodata + 0x4fdc),
-    (const void *)(lk_rodata + 0x4fec),
-    (const void *)(lk_rodata + 0x5000),
-    (const void *)(lk_rodata + 0x501c),
-    (const void *)(lk_rodata + 0x57d0),
-    (const void *)(lk_rodata + 0x502c),
-    (const void *)(lk_rodata + 0x503c),
-    (const void *)(lk_rodata + 0x5048),
-    (const void *)(lk_rodata + 0x505c),
-    (const void *)(lk_rodata + 0x5070),
-    (const void *)(lk_rodata + 0x5080),
-    (const void *)(lk_rodata + 0x5094),
-    (const void *)(lk_rodata + 0x50a8),
-    (const void *)(lk_rodata + 0x50bc),
-    (const void *)(lk_rodata + 0x50d0),
-    (const void *)(lk_rodata + 0x50e4),
-    (const void *)(lk_rodata + 0x50f0),
-    (const void *)(lk_rodata + 0x5108),
-    (const void *)(lk_rodata + 0x511c),
-    (const void *)(lk_rodata + 0x5130),
-    (const void *)(lk_rodata + 0x513c),
-    (const void *)(lk_rodata + 0x5148),
-    (const void *)(lk_rodata + 0x5154),
-    (const void *)(lk_rodata + 0x5168),
-    (const void *)(lk_rodata + 0x5180),
-    (const void *)(lk_rodata + 0x5190),
-    (const void *)(lk_rodata + 0x51a4),
-    (const void *)(lk_rodata + 0x51b4),
-    (const void *)(lk_rodata + 0x51cc),
-    (const void *)(lk_rodata + 0x51e8),
-    (const void *)(lk_rodata + 0x51fc),
-    (const void *)(lk_rodata + 0x5210),
-    (const void *)(lk_rodata + 0x5224),
-    (const void *)(lk_rodata + 0x5234),
-    (const void *)(lk_rodata + 0x5250),
-    (const void *)(lk_rodata + 0x5260),
-    (const void *)(lk_rodata + 0x5278),
-    (const void *)(lk_rodata + 0x5294),
-    (const void *)(lk_rodata + 0x52a8),
-    (const void *)(lk_rodata + 0x52b8),
-    (const void *)(lk_rodata + 0x52c4),
-    (const void *)(lk_rodata + 0x4a08),
-    (const void *)(lk_rodata + 0x49b0),
-    (const void *)(lk_rodata + 0x51d8),
-    (const void *)(lk_rodata + 0x5838),
-    (const void *)(lk_rodata + 0x52d4),
-    (const void *)(lk_rodata + 0x52e4),
-    (const void *)(lk_rodata + 0x52f8),
-    (const void *)(lk_rodata + 0x530c),
-    (const void *)(lk_rodata + 0x5320),
-    (const void *)(lk_rodata + 0x532c),
-    (const void *)(lk_rodata + 0x5340),
-    (const void *)(lk_rodata + 0x5354),
-    (const void *)(lk_rodata + 0x5364),
-    (const void *)(lk_rodata + 0x537c),
-    (const void *)(lk_rodata + 0x5398),
-    (const void *)(lk_rodata + 0x53ac),
-    (const void *)(lk_rodata + 0x53c0),
-    (const void *)(lk_rodata + 0x53d0),
-    (const void *)(lk_rodata + 0x5868),
-    (const void *)(lk_rodata + 0x53e4),
-    (const void *)(lk_rodata + 0x5400),
-    (const void *)(lk_rodata + 0x5418),
-    (const void *)(lk_rodata + 0x542c),
-    (const void *)(lk_rodata + 0x543c),
-    (const void *)(lk_rodata + 0x544c),
-    (const void *)(lk_rodata + 0x545c),
-    (const void *)(lk_rodata + 0x5474),
-    (const void *)(lk_rodata + 0x5490),
-    (const void *)(lk_rodata + 0x54a4),
-    (const void *)(lk_rodata + 0x54bc),
-    (const void *)(lk_rodata + 0x54cc),
-    (const void *)(lk_rodata + 0x54e0),
-    (const void *)(lk_rodata + 0x5890),
-    (const void *)(lk_rodata + 0x58b8),
-    (const void *)(lk_rodata + 0x54f8),
-    (const void *)(lk_rodata + 0x550c),
-    (const void *)(lk_rodata + 0x5524),
-    (const void *)(lk_rodata + 0x5534),
-    (const void *)(lk_rodata + 0x5548),
-    (const void *)(lk_rodata + 0x5560),
-    (const void *)(lk_rodata + 0x5484),
-    (const void *)(lk_rodata + 0x556c),
-    (const void *)(lk_rodata + 0x5580),
-    (const void *)(lk_rodata + 0x5598),
-    (const void *)(lk_rodata + 0x55a8),
-    (const void *)(lk_rodata + 0x55b8),
-    (const void *)(lk_rodata + 0x55c8),
-    (const void *)(lk_rodata + 0x55e0),
-    (const void *)(lk_rodata + 0x55f0),
-    (const void *)(lk_rodata + 0x5600),
-    (const void *)(lk_rodata + 0x5610),
+static const lk_ptr64_slot_t lk_table_318a0[120] = {
+    { (const void *)(lk_rodata + 0x4e24) },
+    { (const void *)(lk_rodata + 0x4e34) },
+    { (const void *)(lk_rodata + 0x4e50) },
+    { (const void *)(lk_rodata + 0x4e60) },
+    { (const void *)(lk_rodata + 0x4e70) },
+    { (const void *)(lk_rodata + 0x4f40) },
+    { (const void *)(lk_rodata + 0x55f4) },
+    { (const void *)(lk_rodata + 0x5358) },
+    { (const void *)(lk_rodata + 0x4e84) },
+    { (const void *)(lk_rodata + 0x4e94) },
+    { (const void *)(lk_rodata + 0x4ea4) },
+    { (const void *)(lk_rodata + 0x53d4) },
+    { (const void *)(lk_rodata + 0x4eb8) },
+    { (const void *)(lk_rodata + 0x4ed0) },
+    { (const void *)(lk_rodata + 0x57f8) },
+    { (const void *)(lk_rodata + 0x4ee4) },
+    { (const void *)(lk_rodata + 0x4ef4) },
+    { (const void *)(lk_rodata + 0x4f0c) },
+    { (const void *)(lk_rodata + 0x4f20) },
+    { (const void *)(lk_rodata + 0x4f34) },
+    { (const void *)(lk_rodata + 0x5818) },
+    { (const void *)(lk_rodata + 0x4f4c) },
+    { (const void *)(lk_rodata + 0x4f68) },
+    { (const void *)(lk_rodata + 0x4f7c) },
+    { (const void *)(lk_rodata + 0x4f90) },
+    { (const void *)(lk_rodata + 0x4fa4) },
+    { (const void *)(lk_rodata + 0x4fb4) },
+    { (const void *)(lk_rodata + 0x4fc8) },
+    { (const void *)(lk_rodata + 0x4fdc) },
+    { (const void *)(lk_rodata + 0x4fec) },
+    { (const void *)(lk_rodata + 0x5000) },
+    { (const void *)(lk_rodata + 0x501c) },
+    { (const void *)(lk_rodata + 0x57d0) },
+    { (const void *)(lk_rodata + 0x502c) },
+    { (const void *)(lk_rodata + 0x503c) },
+    { (const void *)(lk_rodata + 0x5048) },
+    { (const void *)(lk_rodata + 0x505c) },
+    { (const void *)(lk_rodata + 0x5070) },
+    { (const void *)(lk_rodata + 0x5080) },
+    { (const void *)(lk_rodata + 0x5094) },
+    { (const void *)(lk_rodata + 0x50a8) },
+    { (const void *)(lk_rodata + 0x50bc) },
+    { (const void *)(lk_rodata + 0x50d0) },
+    { (const void *)(lk_rodata + 0x50e4) },
+    { (const void *)(lk_rodata + 0x50f0) },
+    { (const void *)(lk_rodata + 0x5108) },
+    { (const void *)(lk_rodata + 0x511c) },
+    { (const void *)(lk_rodata + 0x5130) },
+    { (const void *)(lk_rodata + 0x513c) },
+    { (const void *)(lk_rodata + 0x5148) },
+    { (const void *)(lk_rodata + 0x5154) },
+    { (const void *)(lk_rodata + 0x5168) },
+    { (const void *)(lk_rodata + 0x5180) },
+    { (const void *)(lk_rodata + 0x5190) },
+    { (const void *)(lk_rodata + 0x51a4) },
+    { (const void *)(lk_rodata + 0x51b4) },
+    { (const void *)(lk_rodata + 0x51cc) },
+    { (const void *)(lk_rodata + 0x51e8) },
+    { (const void *)(lk_rodata + 0x51fc) },
+    { (const void *)(lk_rodata + 0x5210) },
+    { (const void *)(lk_rodata + 0x5224) },
+    { (const void *)(lk_rodata + 0x5234) },
+    { (const void *)(lk_rodata + 0x5250) },
+    { (const void *)(lk_rodata + 0x5260) },
+    { (const void *)(lk_rodata + 0x5278) },
+    { (const void *)(lk_rodata + 0x5294) },
+    { (const void *)(lk_rodata + 0x52a8) },
+    { (const void *)(lk_rodata + 0x52b8) },
+    { (const void *)(lk_rodata + 0x52c4) },
+    { (const void *)(lk_rodata + 0x4a08) },
+    { (const void *)(lk_rodata + 0x49b0) },
+    { (const void *)(lk_rodata + 0x51d8) },
+    { (const void *)(lk_rodata + 0x5838) },
+    { (const void *)(lk_rodata + 0x52d4) },
+    { (const void *)(lk_rodata + 0x52e4) },
+    { (const void *)(lk_rodata + 0x52f8) },
+    { (const void *)(lk_rodata + 0x530c) },
+    { (const void *)(lk_rodata + 0x5320) },
+    { (const void *)(lk_rodata + 0x532c) },
+    { (const void *)(lk_rodata + 0x5340) },
+    { (const void *)(lk_rodata + 0x5354) },
+    { (const void *)(lk_rodata + 0x5364) },
+    { (const void *)(lk_rodata + 0x537c) },
+    { (const void *)(lk_rodata + 0x5398) },
+    { (const void *)(lk_rodata + 0x53ac) },
+    { (const void *)(lk_rodata + 0x53c0) },
+    { (const void *)(lk_rodata + 0x53d0) },
+    { (const void *)(lk_rodata + 0x5868) },
+    { (const void *)(lk_rodata + 0x53e4) },
+    { (const void *)(lk_rodata + 0x5400) },
+    { (const void *)(lk_rodata + 0x5418) },
+    { (const void *)(lk_rodata + 0x542c) },
+    { (const void *)(lk_rodata + 0x543c) },
+    { (const void *)(lk_rodata + 0x544c) },
+    { (const void *)(lk_rodata + 0x545c) },
+    { (const void *)(lk_rodata + 0x5474) },
+    { (const void *)(lk_rodata + 0x5490) },
+    { (const void *)(lk_rodata + 0x54a4) },
+    { (const void *)(lk_rodata + 0x54bc) },
+    { (const void *)(lk_rodata + 0x54cc) },
+    { (const void *)(lk_rodata + 0x54e0) },
+    { (const void *)(lk_rodata + 0x5890) },
+    { (const void *)(lk_rodata + 0x58b8) },
+    { (const void *)(lk_rodata + 0x54f8) },
+    { (const void *)(lk_rodata + 0x550c) },
+    { (const void *)(lk_rodata + 0x5524) },
+    { (const void *)(lk_rodata + 0x5534) },
+    { (const void *)(lk_rodata + 0x5548) },
+    { (const void *)(lk_rodata + 0x5560) },
+    { (const void *)(lk_rodata + 0x5484) },
+    { (const void *)(lk_rodata + 0x556c) },
+    { (const void *)(lk_rodata + 0x5580) },
+    { (const void *)(lk_rodata + 0x5598) },
+    { (const void *)(lk_rodata + 0x55a8) },
+    { (const void *)(lk_rodata + 0x55b8) },
+    { (const void *)(lk_rodata + 0x55c8) },
+    { (const void *)(lk_rodata + 0x55e0) },
+    { (const void *)(lk_rodata + 0x55f0) },
+    { (const void *)(lk_rodata + 0x5600) },
+    { (const void *)(lk_rodata + 0x5610) },
 };
 
-static const void * const lk_table_31c60[23] = {
-    (const void *)(lk_rodata + 0x5624),
-    (const void *)(lk_rodata + 0x563c),
-    (const void *)(lk_rodata + 0x576c),
-    (const void *)(lk_rodata + 0x5784),
-    (const void *)(lk_rodata + 0x5654),
-    (const void *)(lk_rodata + 0x566c),
-    (const void *)(lk_rodata + 0x5680),
-    (const void *)(lk_rodata + 0x5698),
-    (const void *)(lk_rodata + 0x56b0),
-    (const void *)(lk_rodata + 0x56c8),
-    (const void *)(lk_rodata + 0x56dc),
-    (const void *)(lk_rodata + 0x57a0),
-    (const void *)(lk_rodata + 0x56f4),
-    (const void *)(lk_rodata + 0x5710),
-    (const void *)(lk_rodata + 0x5724),
-    (const void *)(lk_rodata + 0x573c),
-    (const void *)(lk_rodata + 0x5750),
-    (const void *)(lk_rodata + 0x5768),
-    (const void *)(lk_rodata + 0x5780),
-    (const void *)(lk_rodata + 0x579c),
-    (const void *)(lk_rodata + 0x57b0),
-    (const void *)(lk_rodata + 0x57c8),
-    (const void *)(lk_rodata + 0x57dc),
+static const lk_ptr64_slot_t lk_table_31c60[23] = {
+    { (const void *)(lk_rodata + 0x5624) },
+    { (const void *)(lk_rodata + 0x563c) },
+    { (const void *)(lk_rodata + 0x576c) },
+    { (const void *)(lk_rodata + 0x5784) },
+    { (const void *)(lk_rodata + 0x5654) },
+    { (const void *)(lk_rodata + 0x566c) },
+    { (const void *)(lk_rodata + 0x5680) },
+    { (const void *)(lk_rodata + 0x5698) },
+    { (const void *)(lk_rodata + 0x56b0) },
+    { (const void *)(lk_rodata + 0x56c8) },
+    { (const void *)(lk_rodata + 0x56dc) },
+    { (const void *)(lk_rodata + 0x57a0) },
+    { (const void *)(lk_rodata + 0x56f4) },
+    { (const void *)(lk_rodata + 0x5710) },
+    { (const void *)(lk_rodata + 0x5724) },
+    { (const void *)(lk_rodata + 0x573c) },
+    { (const void *)(lk_rodata + 0x5750) },
+    { (const void *)(lk_rodata + 0x5768) },
+    { (const void *)(lk_rodata + 0x5780) },
+    { (const void *)(lk_rodata + 0x579c) },
+    { (const void *)(lk_rodata + 0x57b0) },
+    { (const void *)(lk_rodata + 0x57c8) },
+    { (const void *)(lk_rodata + 0x57dc) },
 };
 
 static uint64_t lk_fn_8040(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx, uint64_t r8, uint64_t r9);
@@ -2230,7 +2237,7 @@ L_8300:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rdi), ub = (uint64_t)(rsi), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -2512,7 +2519,7 @@ L_84a0:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rdi), ub = (uint64_t)(rsi), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -2603,7 +2610,7 @@ L_8560:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rdi), ub = (uint64_t)(rsi), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -2694,7 +2701,7 @@ L_8620:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rdi), ub = (uint64_t)(rsi), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -2791,7 +2798,7 @@ L_86e0:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rcx = (uint64_t)(ur);
     }
-    rcx = (uint64_t)((uint64_t)((int64_t)(rcx) * (int64_t)(rsi)));
+    rcx = (uint64_t)((uint64_t)(rcx) * (uint64_t)(rsi));
     { uint64_t ua = (uint64_t)(rdi), ub = (uint64_t)(r8), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -2985,7 +2992,7 @@ L_8820:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rdi), ub = (uint64_t)(rsi), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -5707,7 +5714,7 @@ L_9be0:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rax = (uint64_t)(ur);
     }
-    rax = (uint64_t)((uint64_t)((int64_t)(rax) * (int64_t)(rdi)));
+    rax = (uint64_t)((uint64_t)(rax) * (uint64_t)(rdi));
     rdx = (uint64_t)(rax);
     { uint32_t ua = (uint32_t)(((uint32_t)rcx)), ub = (uint32_t)(((uint32_t)rbp)), ur = (uint32_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
@@ -5881,7 +5888,7 @@ L_9d60:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rsi), ub = (uint64_t)(r14), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -7514,7 +7521,7 @@ L_ab20:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rdi)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rdi));
     { uint32_t ua = (uint32_t)(((uint32_t)rcx)), ub = (uint32_t)(((uint32_t)r12)), ur = (uint32_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int32_t)ua < (int32_t)ub); cc_le = ((int32_t)ua <= (int32_t)ub); cc_s = ((int32_t)ur < 0);
@@ -7981,7 +7988,7 @@ L_b080:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint64_t ua = (uint64_t)(rax), ub = (uint64_t)(rsi), ur = (uint64_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int64_t)ua < (int64_t)ub); cc_le = ((int64_t)ua <= (int64_t)ub); cc_s = ((int64_t)ur < 0);
@@ -8399,7 +8406,7 @@ L_b560:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rcx)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rcx));
     { uint32_t ua = (uint32_t)(((uint32_t)r15)), ub = (uint32_t)(((uint32_t)rax)), ur = (uint32_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int32_t)ua < (int32_t)ub); cc_le = ((int32_t)ua <= (int32_t)ub); cc_s = ((int32_t)ur < 0);
@@ -8662,7 +8669,7 @@ L_b820:;
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
       rdx = (uint64_t)(ur);
     }
-    rdx = (uint64_t)((uint64_t)((int64_t)(rdx) * (int64_t)(rsi)));
+    rdx = (uint64_t)((uint64_t)(rdx) * (uint64_t)(rsi));
     { uint32_t ua = (uint32_t)(((uint32_t)rax)), ub = (uint32_t)(((uint32_t)r12)), ur = (uint32_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
       cc_l = ((int32_t)ua < (int32_t)ub); cc_le = ((int32_t)ua <= (int32_t)ub); cc_s = ((int32_t)ur < 0);
@@ -15179,6 +15186,7 @@ static uint64_t lk_raw_create_session(uint64_t rdi, uint64_t rsi, uint64_t rdx, 
     }
     rdi = (uint64_t)(uint32_t)(0x1004ULL);
     rax = (uint64_t)(uintptr_t)calloc(1, (size_t)rdi);
+    if (!rax) return 0;
     rdx = (uint64_t)(rax);
     { uint32_t ur = (uint32_t)((uint32_t)(((uint32_t)rax)) ^ (uint32_t)(((uint32_t)rax)));
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int32_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
@@ -16445,16 +16453,13 @@ static uint64_t lk_raw_feed_key(uint64_t rdi, uint64_t rsi, uint64_t rdx, uint64
       cc_z = (ur == 0); cc_b = 0; cc_be = cc_z; cc_s = ((int64_t)ur < 0); cc_l = cc_s; cc_le = (cc_z || cc_s);
     }
     if (cc_z) goto L_1052a;
-    { uint32_t ua = (uint32_t)(((uint32_t)rsi)), ub = (uint32_t)(0x33ULL), ur = (uint32_t)(ua - ub);
-      cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
-      cc_l = ((int32_t)ua < (int32_t)ub); cc_le = ((int32_t)ua <= (int32_t)ub); cc_s = ((int32_t)ur < 0);
+    /* Ignore keystrokes with modifier chords (Ctrl/Alt/Super) */
+    if ((uint32_t)rcx != 0u) goto L_1052a;
+    /* Map macOS kVK_Delete (0x33) or ASCII '\b' (0x08) to backspace, but never ASCII '3' (0x33) */
+    if ((uint32_t)rsi == 0x8ULL ||
+        ((uint32_t)rsi == 0x33ULL && ((uint32_t)rdx == 0u || (uint32_t)rdx == 0x8u || (uint32_t)rdx == 0x7fu))) {
+        goto L_10530;
     }
-    if (cc_z) goto L_10530;
-    { uint32_t ua = (uint32_t)(((uint32_t)rsi)), ub = (uint32_t)(0x8ULL), ur = (uint32_t)(ua - ub);
-      cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
-      cc_l = ((int32_t)ua < (int32_t)ub); cc_le = ((int32_t)ua <= (int32_t)ub); cc_s = ((int32_t)ur < 0);
-    }
-    if (cc_z) goto L_10530;
     rax = (uint64_t)(uint32_t)((rdx + ((uint64_t)(-0x20LL))));
     { uint8_t ua = (uint8_t)(((uint8_t)rax)), ub = (uint8_t)(0x5eULL), ur = (uint8_t)(ua - ub);
       cc_z = (ua == ub); cc_b = (ua < ub); cc_be = (ua <= ub);
@@ -16816,6 +16821,13 @@ static uint64_t lk_raw_get_version(uint64_t rdi, uint64_t rsi, uint64_t rdx, uin
 }
 
 
+static void lk_refresh_utf8_cache(lotuskey_session_t session) {
+    (void)&lk_raw_feed_key;
+    if (session) {
+        lk_raw_get_composing_text((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+    }
+}
+
 LOTUSKEY_API lotuskey_session_t lotuskey_create_session(void) {
     return (lotuskey_session_t)(uintptr_t)lk_raw_create_session(0, 0, 0, 0, 0, 0);
 }
@@ -16824,6 +16836,10 @@ LOTUSKEY_API void lotuskey_destroy_session(lotuskey_session_t session) {
 }
 LOTUSKEY_API void lotuskey_reset_session(lotuskey_session_t session) {
     lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+    if (session) {
+        ((uint8_t*)session)[0xd04u] = 0;
+        ((uint8_t*)session)[0xe04u] = 0;
+    }
 }
 LOTUSKEY_API void lotuskey_set_input_method(lotuskey_session_t session, lotuskey_input_method_t method) {
     lk_raw_set_input_method((uint64_t)(uintptr_t)session, (uint32_t)method, 0, 0, 0, 0);
@@ -16843,20 +16859,1085 @@ LOTUSKEY_API void lotuskey_set_modern_orthography(lotuskey_session_t session, bo
 LOTUSKEY_API void lotuskey_set_quick_telex(lotuskey_session_t session, bool enabled) {
     lk_raw_set_quick_telex((uint64_t)(uintptr_t)session, enabled ? 1 : 0, 0, 0, 0, 0);
 }
+static uint32_t lk_ascii_lower_cp(uint32_t cp) {
+    return (cp >= 'A' && cp <= 'Z') ? (cp + 32u) : cp;
+}
+
+static bool lk_is_ascii_alpha_cp(uint32_t cp) {
+    uint32_t l = lk_ascii_lower_cp(cp);
+    return l >= 'a' && l <= 'z';
+}
+
+static bool lk_is_ascii_consonant_cp(uint32_t cp) {
+    uint32_t l = lk_ascii_lower_cp(cp);
+    return lk_is_ascii_alpha_cp(cp) &&
+           l != 'a' && l != 'e' && l != 'i' && l != 'o' && l != 'u' && l != 'y';
+}
+
+static bool lk_is_horn_u_cp(uint32_t cp) {
+    return cp == 0x01AFu || cp == 0x01B0u || (cp >= 0x1EE8u && cp <= 0x1EF1u);
+}
+
+static uint8_t lk_vn_cp_tone(uint32_t cp) {
+    /* Returns 1:huyen(f), 2:sac(s), 3:hoi(r), 4:nga(x), 5:nang(j), 0:none */
+    switch (cp) {
+        case 0x00C0u: case 0x00E0u: case 0x1EB0u: case 0x1EB1u: case 0x1EA6u: case 0x1EA7u:
+        case 0x00C8u: case 0x00E8u: case 0x1EC0u: case 0x1EC1u:
+        case 0x00CCu: case 0x00ECu:
+        case 0x00D2u: case 0x00F2u: case 0x1ED2u: case 0x1ED3u: case 0x1EDCu: case 0x1EDDu:
+        case 0x00D9u: case 0x00F9u: case 0x1EEAu: case 0x1EEBu:
+        case 0x1EF2u: case 0x1EF3u:
+            return 1u;
+        case 0x00C1u: case 0x00E1u: case 0x1EAEu: case 0x1EAFu: case 0x1EA4u: case 0x1EA5u:
+        case 0x00C9u: case 0x00E9u: case 0x1EBEu: case 0x1EBFlu:
+        case 0x00CDu: case 0x00EDu:
+        case 0x00D3u: case 0x00F3u: case 0x1ED0u: case 0x1ED1u: case 0x1EDAu: case 0x1EDBu:
+        case 0x00DAu: case 0x00FAu: case 0x1EE8u: case 0x1EE9u:
+        case 0x00DDu: case 0x00FDu:
+            return 2u;
+        case 0x1EA2u: case 0x1EA3u: case 0x1EB2u: case 0x1EB3u: case 0x1EA8u: case 0x1EA9u:
+        case 0x1EBAu: case 0x1EBBu: case 0x1EC2u: case 0x1EC3u:
+        case 0x1EC8u: case 0x1EC9u:
+        case 0x1ECEu: case 0x1ECFu: case 0x1ED4u: case 0x1ED5u: case 0x1EDEu: case 0x1EDFu:
+        case 0x1EE6u: case 0x1EE7u: case 0x1EECu: case 0x1EEDu:
+        case 0x1EF6u: case 0x1EF7u:
+            return 3u;
+        case 0x00C3u: case 0x00E3u: case 0x1EB4u: case 0x1EB5u: case 0x1EAAu: case 0x1EABu:
+        case 0x1EBCu: case 0x1EBDu: case 0x1EC4u: case 0x1EC5u:
+        case 0x0128u: case 0x0129u:
+        case 0x00D5u: case 0x00F5u: case 0x1ED6u: case 0x1ED7u: case 0x1EE0u: case 0x1EE1u:
+        case 0x0168u: case 0x0169u: case 0x1EEEu: case 0x1EEFu:
+        case 0x1EF8u: case 0x1EF9u:
+            return 4u;
+        case 0x1EA0u: case 0x1EA1u: case 0x1EB6u: case 0x1EB7u: case 0x1EACu: case 0x1EADu:
+        case 0x1EB8u: case 0x1EB9u: case 0x1EC6u: case 0x1EC7u:
+        case 0x1ECAu: case 0x1ECBu:
+        case 0x1ECCu: case 0x1ECDu: case 0x1ED8u: case 0x1ED9u: case 0x1EE2u: case 0x1EE3u:
+        case 0x1EE4u: case 0x1EE5u: case 0x1EF0u: case 0x1EF1u:
+        case 0x1EF4u: case 0x1EF5u:
+            return 5u;
+        default:
+            return 0u;
+    }
+}
+
+static bool lk_comp_has_circumflex_for(const uint32_t *cps, uint32_t len, uint32_t lower_key) {
+    for (uint32_t i = 0; i < len; ++i) {
+        uint32_t c = cps[i];
+        if (lower_key == 'a') {
+            if (c == 0x00C2u || c == 0x00E2u || (c >= 0x1EA4u && c <= 0x1EADu)) return true;
+        } else if (lower_key == 'e') {
+            if (c == 0x00CAu || c == 0x00EAu || (c >= 0x1EBEu && c <= 0x1EC7u)) return true;
+        } else if (lower_key == 'o') {
+            if (c == 0x00D4u || c == 0x00F4u || (c >= 0x1ED0u && c <= 0x1ED9u)) return true;
+        }
+    }
+    return false;
+}
+
+static bool lk_is_plain_o_cp(uint32_t cp) {
+    return cp == 0x004Fu || cp == 0x006Fu ||
+           cp == 0x00D2u || cp == 0x00F2u ||
+           cp == 0x00D3u || cp == 0x00F3u ||
+           cp == 0x1ECEu || cp == 0x1ECFu ||
+           cp == 0x00D5u || cp == 0x00F5u ||
+           cp == 0x1ECCu || cp == 0x1ECDu;
+}
+
+static uint32_t lk_strip_plain_o_cp(uint32_t cp) {
+    return (cp == 0x004Fu || cp == 0x00D2u || cp == 0x00D3u ||
+            cp == 0x1ECEu || cp == 0x00D5u || cp == 0x1ECCu) ? 'O' : 'o';
+}
+
+static bool lk_is_plain_ae_cp(uint32_t cp) {
+    switch (cp) {
+        case 'A': case 'a':
+        case 0x00C0u: case 0x00E0u: case 0x00C1u: case 0x00E1u:
+        case 0x1EA2u: case 0x1EA3u: case 0x00C3u: case 0x00E3u: case 0x1EA0u: case 0x1EA1u:
+        case 'E': case 'e':
+        case 0x00C8u: case 0x00E8u: case 0x00C9u: case 0x00E9u:
+        case 0x1EBAu: case 0x1EBBu: case 0x1EBCu: case 0x1EBDu: case 0x1EB8u: case 0x1EB9u:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static uint32_t lk_apply_tone_ae_cp(uint32_t cp, uint8_t tone) {
+    static const uint32_t tbl_A[6] = { 'A', 0x00C0u, 0x00C1u, 0x1EA2u, 0x00C3u, 0x1EA0u };
+    static const uint32_t tbl_a[6] = { 'a', 0x00E0u, 0x00E1u, 0x1EA3u, 0x00E3u, 0x1EA1u };
+    static const uint32_t tbl_E[6] = { 'E', 0x00C8u, 0x00C9u, 0x1EBAu, 0x1EBCu, 0x1EB8u };
+    static const uint32_t tbl_e[6] = { 'e', 0x00E8u, 0x00E9u, 0x1EBBu, 0x1EBDu, 0x1EB9u };
+    uint8_t t = (tone <= 5u) ? tone : 0u;
+    switch (cp) {
+        case 'A': case 0x00C0u: case 0x00C1u: case 0x1EA2u: case 0x00C3u: case 0x1EA0u:
+            return tbl_A[t];
+        case 'a': case 0x00E0u: case 0x00E1u: case 0x1EA3u: case 0x00E3u: case 0x1EA1u:
+            return tbl_a[t];
+        case 'E': case 0x00C8u: case 0x00C9u: case 0x1EBAu: case 0x1EBCu: case 0x1EB8u:
+            return tbl_E[t];
+        default:
+            return tbl_e[t];
+    }
+}
+
+static bool lk_is_horn_o_cp(uint32_t cp) {
+    return cp == 0x01A0u || cp == 0x01A1u || (cp >= 0x1EDAu && cp <= 0x1EE3u);
+}
+
+static uint8_t lk_telex_tone_cp(uint32_t cp) {
+    switch (lk_ascii_lower_cp(cp)) {
+        case 'f': return 1u;
+        case 's': return 2u;
+        case 'r': return 3u;
+        case 'x': return 4u;
+        case 'j': return 5u;
+        case 'z': return 0xFEu;
+        default:  return 0xFFu;
+    }
+}
+
+static bool lk_is_oao_oeo_prefix_ok(const uint32_t *cps, uint32_t end) {
+    for (uint32_t i = 0u; i < end; ++i) {
+        uint32_t c = cps[i];
+        if (!lk_is_ascii_consonant_cp(c) && c != 0x0110u && c != 0x0111u) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool lk_is_oao_oeo_comp(const uint32_t *comp_cps, uint32_t comp_len) {
+    if (comp_len < 3u) return false;
+    uint32_t c0 = comp_cps[comp_len - 3u];
+    uint32_t c1 = comp_cps[comp_len - 2u];
+    uint32_t c2 = comp_cps[comp_len - 1u];
+    if ((c0 != 'o' && c0 != 'O') || (c2 != 'o' && c2 != 'O')) return false;
+    if (!lk_is_plain_ae_cp(c1)) return false;
+    return lk_is_oao_oeo_prefix_ok(comp_cps, comp_len - 3u);
+}
+
+static bool lk_is_open_uwo_comp(const uint32_t *comp_cps, uint32_t comp_len) {
+    if (comp_len < 2u) return false;
+    return (comp_cps[comp_len - 2u] == 'u' || comp_cps[comp_len - 2u] == 'U') &&
+           lk_is_horn_o_cp(comp_cps[comp_len - 1u]) &&
+           !(comp_len >= 3u && lk_ascii_lower_cp(comp_cps[comp_len - 3u]) == 'q');
+}
+
+static char lk_plain_vowel_base_cp(uint32_t cp) {
+    switch (cp) {
+        case 'A': case 'a':
+        case 0x00C0u: case 0x00E0u: case 0x00C1u: case 0x00E1u:
+        case 0x1EA2u: case 0x1EA3u: case 0x00C3u: case 0x00E3u: case 0x1EA0u: case 0x1EA1u:
+            return 'a';
+        case 'E': case 'e':
+        case 0x00C8u: case 0x00E8u: case 0x00C9u: case 0x00E9u:
+        case 0x1EBAu: case 0x1EBBu: case 0x1EBCu: case 0x1EBDu: case 0x1EB8u: case 0x1EB9u:
+            return 'e';
+        case 'I': case 'i':
+        case 0x00CCu: case 0x00ECu: case 0x00CDu: case 0x00EDu:
+        case 0x1EC8u: case 0x1EC9u: case 0x0128u: case 0x0129u: case 0x1ECAu: case 0x1ECBu:
+            return 'i';
+        case 'O': case 'o':
+        case 0x00D2u: case 0x00F2u: case 0x00D3u: case 0x00F3u:
+        case 0x1ECEu: case 0x1ECFu: case 0x00D5u: case 0x00F5u: case 0x1ECCu: case 0x1ECDu:
+            return 'o';
+        case 'U': case 'u':
+        case 0x00D9u: case 0x00F9u: case 0x00DAu: case 0x00FAu:
+        case 0x1EE6u: case 0x1EE7u: case 0x0168u: case 0x0169u: case 0x1EE4u: case 0x1EE5u:
+            return 'u';
+        case 'Y': case 'y':
+        case 0x1EF2u: case 0x1EF3u: case 0x00DDu: case 0x00FDu:
+        case 0x1EF6u: case 0x1EF7u: case 0x1EF8u: case 0x1EF9u: case 0x1EF4u: case 0x1EF5u:
+            return 'y';
+        default:
+            return 0;
+    }
+}
+
+static uint32_t lk_strip_circumflex_cp(uint32_t cp, uint32_t lk) {
+    static const uint32_t tbl_A[6] = { 'A', 0x00C0u, 0x00C1u, 0x1EA2u, 0x00C3u, 0x1EA0u };
+    static const uint32_t tbl_a[6] = { 'a', 0x00E0u, 0x00E1u, 0x1EA3u, 0x00E3u, 0x1EA1u };
+    static const uint32_t tbl_E[6] = { 'E', 0x00C8u, 0x00C9u, 0x1EBAu, 0x1EBCu, 0x1EB8u };
+    static const uint32_t tbl_e[6] = { 'e', 0x00E8u, 0x00E9u, 0x1EBBu, 0x1EBDu, 0x1EB9u };
+    static const uint32_t tbl_O[6] = { 'O', 0x00D2u, 0x00D3u, 0x1ECEu, 0x00D5u, 0x1ECCu };
+    static const uint32_t tbl_o[6] = { 'o', 0x00F2u, 0x00F3u, 0x1ECFu, 0x00F5u, 0x1ECDu };
+    uint8_t t = lk_vn_cp_tone(cp);
+    if (lk == 'a') {
+        if (cp == 0x00C2u || cp == 0x1EA6u || cp == 0x1EA4u || cp == 0x1EA8u || cp == 0x1EAAu || cp == 0x1EACu) return tbl_A[t];
+        if (cp == 0x00E2u || cp == 0x1EA7u || cp == 0x1EA5u || cp == 0x1EA9u || cp == 0x1EABu || cp == 0x1EADu) return tbl_a[t];
+    } else if (lk == 'e') {
+        if (cp == 0x00CAu || cp == 0x1EC0u || cp == 0x1EBEu || cp == 0x1EC2u || cp == 0x1EC4u || cp == 0x1EC6u) return tbl_E[t];
+        if (cp == 0x00EAu || cp == 0x1EC1u || cp == 0x1EBFlu || cp == 0x1EC3u || cp == 0x1EC5u || cp == 0x1EC7u) return tbl_e[t];
+    } else if (lk == 'o') {
+        if (cp == 0x00D4u || cp == 0x1ED2u || cp == 0x1ED0u || cp == 0x1ED4u || cp == 0x1ED6u || cp == 0x1ED8u) return tbl_O[t];
+        if (cp == 0x00F4u || cp == 0x1ED3u || cp == 0x1ED1u || cp == 0x1ED5u || cp == 0x1ED7u || cp == 0x1ED9u) return tbl_o[t];
+    }
+    return cp;
+}
+
+static bool lk_is_breve_or_horn_cp(uint32_t cp) {
+    return cp == 0x0102u || cp == 0x0103u || (cp >= 0x1EAEu && cp <= 0x1EB7u) ||
+           lk_is_horn_o_cp(cp) || lk_is_horn_u_cp(cp);
+}
+
+static uint32_t lk_strip_breve_or_horn_cp(uint32_t cp) {
+    static const uint32_t tbl_A[6] = { 'A', 0x00C0u, 0x00C1u, 0x1EA2u, 0x00C3u, 0x1EA0u };
+    static const uint32_t tbl_a[6] = { 'a', 0x00E0u, 0x00E1u, 0x1EA3u, 0x00E3u, 0x1EA1u };
+    static const uint32_t tbl_O[6] = { 'O', 0x00D2u, 0x00D3u, 0x1ECEu, 0x00D5u, 0x1ECCu };
+    static const uint32_t tbl_o[6] = { 'o', 0x00F2u, 0x00F3u, 0x1ECFu, 0x00F5u, 0x1ECDu };
+    static const uint32_t tbl_U[6] = { 'U', 0x00D9u, 0x00DAu, 0x1EE6u, 0x0168u, 0x1EE4u };
+    static const uint32_t tbl_u[6] = { 'u', 0x00F9u, 0x00FAu, 0x1EE7u, 0x0169u, 0x1EE5u };
+    uint8_t t = lk_vn_cp_tone(cp);
+    if (cp == 0x0102u || cp == 0x1EB0u || cp == 0x1EAEu || cp == 0x1EB2u || cp == 0x1EB4u || cp == 0x1EB6u) return tbl_A[t];
+    if (cp == 0x0103u || cp == 0x1EB1u || cp == 0x1EAFu || cp == 0x1EB3u || cp == 0x1EB5u || cp == 0x1EB7u) return tbl_a[t];
+    if (cp == 0x01A0u || cp == 0x1EDCu || cp == 0x1EDAu || cp == 0x1EDEu || cp == 0x1EE0u || cp == 0x1EE2u) return tbl_O[t];
+    if (cp == 0x01A1u || cp == 0x1EDDu || cp == 0x1EDBu || cp == 0x1EDFu || cp == 0x1EE1u || cp == 0x1EE3u) return tbl_o[t];
+    if (cp == 0x01AFu || cp == 0x1EEAu || cp == 0x1EE8u || cp == 0x1EECu || cp == 0x1EEEu || cp == 0x1EF0u) return tbl_U[t];
+    if (cp == 0x01B0u || cp == 0x1EEBu || cp == 0x1EE9u || cp == 0x1EEDu || cp == 0x1EEFu || cp == 0x1EF1u) return tbl_u[t];
+    return cp;
+}
+
+static bool lk_comp_has_breve_or_horn(const uint32_t *cps, uint32_t len) {
+    for (uint32_t i = 0u; i < len; ++i) {
+        if (lk_is_breve_or_horn_cp(cps[i])) return true;
+    }
+    return false;
+}
+
+static bool lk_comp_has_u_before_plain_o(const uint32_t *cps, uint32_t len) {
+    for (uint32_t i = 0u; i + 1u < len; ++i) {
+        if (lk_is_horn_u_cp(cps[i]) && lk_is_plain_o_cp(cps[i + 1u])) return true;
+    }
+    return false;
+}
+
+static bool lk_comp_has_tone_val(const uint32_t *cps, uint32_t len, uint8_t tone) {
+    for (uint32_t i = 0u; i < len; ++i) {
+        if (lk_vn_cp_tone(cps[i]) == tone) return true;
+    }
+    return false;
+}
+
+static bool lk_is_impossible_vn_rhyme_key(const uint32_t *comp_cps, uint32_t comp_len, uint32_t codepoint) {
+    uint32_t lk = lk_ascii_lower_cp(codepoint);
+    if (comp_len >= 3u) {
+        uint32_t c_m2 = lk_ascii_lower_cp(comp_cps[comp_len - 2u]);
+        uint32_t c_m1 = lk_ascii_lower_cp(comp_cps[comp_len - 1u]);
+        if ((c_m2 == 'n' || c_m2 == 'c') && c_m1 == 'h') {
+            char vb = lk_plain_vowel_base_cp(comp_cps[comp_len - 3u]);
+            if (vb == 'a' && (lk == 'a' || lk == 'w')) return true;
+            if (comp_len >= 4u && vb == 'y' && lk_ascii_lower_cp(comp_cps[comp_len - 4u]) == 'u' && lk == 'w') {
+                return true;
+            }
+        }
+    }
+    if (comp_len >= 2u) {
+        char v_prev = lk_plain_vowel_base_cp(comp_cps[comp_len - 2u]);
+        uint32_t c_last = lk_ascii_lower_cp(comp_cps[comp_len - 1u]);
+        char v_last = lk_plain_vowel_base_cp(comp_cps[comp_len - 1u]);
+        if (v_prev == 'a' && c_last == 'i' && (lk == 'a' || lk == 'w')) return true;
+        if (v_prev == 'a' && c_last == 'o' && (lk == 'a' || lk == 'o' || lk == 'w')) return true;
+        if (v_prev == 'a' && c_last == 'y' && lk == 'w') return true;
+        if (v_prev == 'a' && c_last == 'u' && lk == 'w') return true;
+        if (v_prev == 'e' && c_last == 'o' && (lk == 'e' || lk == 'o' || lk == 'w')) return true;
+        if (v_prev == 'i' && c_last == 'u' && lk == 'w' &&
+            !(comp_len >= 3u && lk_ascii_lower_cp(comp_cps[comp_len - 3u]) == 'g')) {
+            return true;
+        }
+        if (v_prev == 'o' && v_last == 'e' && lk == 'e' &&
+            !(comp_len >= 3u && lk_ascii_lower_cp(comp_cps[comp_len - 3u]) == 'u')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool lk_is_uwo_coda_cp(uint32_t cp) {
+    uint32_t l = lk_ascii_lower_cp(cp);
+    return l == 'c' || l == 't' || l == 'n' || l == 'm' || l == 'p' || l == 'i' || l == 'u';
+}
+
+static bool lk_raw_has_w_before_o_only(const uint32_t *raw_cps, uint32_t raw_len) {
+    uint32_t last_o = raw_len;
+    for (uint32_t i = raw_len; i > 0u; --i) {
+        uint32_t l = lk_ascii_lower_cp(raw_cps[i - 1u]);
+        if (l == 'o') {
+            last_o = i - 1u;
+            break;
+        }
+    }
+    if (last_o >= raw_len) return false;
+    for (uint32_t i = last_o + 1u; i < raw_len; ++i) {
+        if (lk_ascii_lower_cp(raw_cps[i]) == 'w') return false;
+    }
+    for (uint32_t i = 0u; i < last_o; ++i) {
+        if (lk_ascii_lower_cp(raw_cps[i]) == 'w') return true;
+    }
+    return false;
+}
+
+static bool lk_is_uwo_vn_onset_raw(const uint32_t *cps, uint32_t len) {
+    if (len == 0u) return true;
+    if (len == 1u) {
+        uint32_t c = lk_ascii_lower_cp(cps[0]);
+        return lk_is_ascii_consonant_cp(cps[0]) && c != 'q';
+    }
+    if (len == 2u) {
+        uint32_t a = lk_ascii_lower_cp(cps[0]);
+        uint32_t b = lk_ascii_lower_cp(cps[1]);
+        return (a == 'd' && b == 'd') || (a == 'c' && b == 'h') || (a == 'g' && b == 'h') ||
+               (a == 'g' && b == 'i') || (a == 'k' && b == 'h') || (a == 'n' && b == 'g') ||
+               (a == 'n' && b == 'h') || (a == 'p' && b == 'h') || (a == 't' && b == 'h') ||
+               (a == 't' && b == 'r');
+    }
+    if (len == 3u) {
+        return lk_ascii_lower_cp(cps[0]) == 'n' &&
+               lk_ascii_lower_cp(cps[1]) == 'g' &&
+               lk_ascii_lower_cp(cps[2]) == 'h';
+    }
+    return false;
+}
+
+static void lk_sync_comp_in_place(lotuskey_session_t session) {
+    uint8_t *base = (uint8_t *)session;
+    uint32_t clen = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+    if (clen > 63u) clen = 63u;
+    lk_fn_8370((uint64_t)(uintptr_t)(base + 0x110u), (uint64_t)clen, (uint64_t)(uintptr_t)(base + 0xd04u), 0, 0, 0);
+    const char *src_u = (const char *)(base + 0xd04u);
+    char *dst_b = (char *)(base + 0xb65u);
+    char *dst_f = (char *)(base + 0xf04u);
+    uint32_t i = 0u;
+    while (i < 255u && src_u[i] != '\0') {
+        dst_b[i] = src_u[i];
+        dst_f[i] = src_u[i];
+        ++i;
+    }
+    dst_b[i] = '\0';
+    dst_f[i] = '\0';
+    lk_st32((uint64_t)(uintptr_t)(base + 0xb60u), 0u);
+    lk_st32((uint64_t)(uintptr_t)(base + 0xcfcu), (uint32_t)LOTUSKEY_ACTION_REPLACE);
+}
+
+static void lk_sync_raw_in_place(lotuskey_session_t session, const uint32_t *raw_cps, uint32_t raw_len) {
+    uint8_t *base = (uint8_t *)session;
+    uint32_t rlen = (raw_len > 63u) ? 63u : raw_len;
+    uint32_t *dst_raw = (uint32_t *)(void *)(base + 0x00cu);
+    for (uint32_t i = 0u; i < rlen; ++i) dst_raw[i] = raw_cps[i];
+    dst_raw[rlen] = 0u;
+    lk_st32((uint64_t)(uintptr_t)(base + 0x10cu), rlen);
+    lk_fn_8370((uint64_t)(uintptr_t)(base + 0x00cu), (uint64_t)rlen, (uint64_t)(uintptr_t)(base + 0xe04u), 0, 0, 0);
+}
+
+static void lk_set_literal_session_state(
+    lotuskey_session_t session,
+    const uint32_t *comp_cps,
+    uint32_t comp_len,
+    const uint32_t *raw_cps,
+    uint32_t raw_len,
+    bool lock_raw
+) {
+    uint8_t *base = (uint8_t *)session;
+    uint32_t clen = (comp_len > 63u) ? 63u : comp_len;
+    uint32_t rlen = (raw_len > 63u) ? 63u : raw_len;
+    lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+
+    uint32_t *dst_comp = (uint32_t *)(void *)(base + 0x110u);
+    uint32_t *dst_raw = (uint32_t *)(void *)(base + 0x00cu);
+    for (uint32_t i = 0; i < clen; ++i) dst_comp[i] = comp_cps[i];
+    dst_comp[clen] = 0u;
+    for (uint32_t i = 0; i < rlen; ++i) dst_raw[i] = raw_cps[i];
+    dst_raw[rlen] = 0u;
+
+    lk_st32((uint64_t)(uintptr_t)(base + 0x210u), clen);
+    lk_st32((uint64_t)(uintptr_t)(base + 0x10cu), rlen);
+    lk_st8((uint64_t)(uintptr_t)(base + 0x628u), lock_raw ? 1u : 0u);
+    lk_st32((uint64_t)(uintptr_t)(base + 0xb60u), 0u);
+    lk_st32((uint64_t)(uintptr_t)(base + 0xcfcu), (uint32_t)LOTUSKEY_ACTION_REPLACE);
+
+    lk_fn_8370((uint64_t)(uintptr_t)(base + 0x110u), (uint64_t)clen, (uint64_t)(uintptr_t)(base + 0xd04u), 0, 0, 0);
+    lk_fn_8370((uint64_t)(uintptr_t)(base + 0x00cu), (uint64_t)rlen, (uint64_t)(uintptr_t)(base + 0xe04u), 0, 0, 0);
+    {
+        const char *src_u = (const char *)(base + 0xd04u);
+        char *dst_b = (char *)(base + 0xb65u);
+        char *dst_f = (char *)(base + 0xf04u);
+        uint32_t i = 0u;
+        while (i < 255u && src_u[i] != '\0') {
+            dst_b[i] = src_u[i];
+            dst_f[i] = src_u[i];
+            ++i;
+        }
+        dst_b[i] = '\0';
+        dst_f[i] = '\0';
+    }
+}
+
 LOTUSKEY_API int32_t lotuskey_feed_char(lotuskey_session_t session, uint32_t codepoint) {
+    if (session && lk_ld32((uint64_t)(uintptr_t)session) == 0u) {
+        uint8_t *base = (uint8_t *)session;
+        uint32_t comp_len = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+        uint32_t raw_len = lk_ld32((uint64_t)(uintptr_t)(base + 0x10cu));
+        const uint32_t *comp_cps = (const uint32_t *)(const void *)(base + 0x110u);
+        const uint32_t *raw_cps = (const uint32_t *)(const void *)(base + 0x00cu);
+        uint8_t raw_lock = lk_ld8((uint64_t)(uintptr_t)(base + 0x628u));
+        uint8_t smart_bi = lk_ld8((uint64_t)(uintptr_t)(base + 0x008u));
+
+        /* Once literal-passthrough lock is active for the word, promote u+w+o+<coda> if CAPI locked on ASCII uwo, otherwise bypass lk_raw_feed_char */
+        if (raw_lock != 0u && codepoint >= 0x21u && codepoint <= 0x7Eu &&
+            comp_len > 0u && comp_len < 63u && raw_len < 63u) {
+            bool is_uwo_ascii_coda = false;
+            if (lk_is_uwo_coda_cp(codepoint) && raw_len >= 3u) {
+                uint32_t u_pos = raw_len;
+                int pat = 0; /* 1: uwo, 2: uwoT, 3: uwTo */
+                if (lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == 'o' &&
+                    lk_ascii_lower_cp(raw_cps[raw_len - 2u]) == 'w' &&
+                    lk_ascii_lower_cp(raw_cps[raw_len - 3u]) == 'u') {
+                    u_pos = raw_len - 3u; pat = 1;
+                } else if (raw_len >= 4u &&
+                           lk_telex_tone_cp(raw_cps[raw_len - 1u]) >= 1u &&
+                           lk_telex_tone_cp(raw_cps[raw_len - 1u]) <= 5u &&
+                           lk_ascii_lower_cp(raw_cps[raw_len - 2u]) == 'o' &&
+                           lk_ascii_lower_cp(raw_cps[raw_len - 3u]) == 'w' &&
+                           lk_ascii_lower_cp(raw_cps[raw_len - 4u]) == 'u') {
+                    u_pos = raw_len - 4u; pat = 2;
+                } else if (raw_len >= 4u &&
+                           lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == 'o' &&
+                           lk_telex_tone_cp(raw_cps[raw_len - 2u]) >= 1u &&
+                           lk_telex_tone_cp(raw_cps[raw_len - 2u]) <= 5u &&
+                           lk_ascii_lower_cp(raw_cps[raw_len - 3u]) == 'w' &&
+                           lk_ascii_lower_cp(raw_cps[raw_len - 4u]) == 'u') {
+                    u_pos = raw_len - 4u; pat = 3;
+                }
+                if (pat != 0 && lk_is_uwo_vn_onset_raw(raw_cps, u_pos)) {
+                    bool all_ascii = true;
+                    for (uint32_t i = 0u; i < comp_len; ++i) {
+                        if (comp_cps[i] >= 0x80u) { all_ascii = false; break; }
+                    }
+                    if (all_ascii) {
+                        is_uwo_ascii_coda = true;
+                        uint32_t saved_raw[64];
+                        for (uint32_t i = 0u; i < raw_len; ++i) saved_raw[i] = raw_cps[i];
+                        saved_raw[raw_len] = codepoint;
+                        uint32_t saved_rlen = raw_len + 1u;
+
+                        lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+                        for (uint32_t i = 0u; i < u_pos; ++i) {
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[i], 0, 0, 0, 0);
+                        }
+                        lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos], 0, 0, 0, 0);
+                        lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 1u], 0, 0, 0, 0);
+                        if (pat == 1) {
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 2u], 0, 0, 0, 0);
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                        } else if (pat == 2) {
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 2u], 0, 0, 0, 0);
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 3u], 0, 0, 0, 0);
+                        } else {
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 3u], 0, 0, 0, 0);
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 2u], 0, 0, 0, 0);
+                        }
+                        lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                        lk_sync_raw_in_place(session, saved_raw, saved_rlen);
+                        lk_st8((uint64_t)(uintptr_t)(base + 0x628u), 0u);
+                        lk_sync_comp_in_place(session);
+                        return LOTUSKEY_ACTION_REPLACE;
+                    }
+                }
+            }
+            if (!is_uwo_ascii_coda) {
+                uint32_t new_comp[64];
+                uint32_t new_raw[64];
+                for (uint32_t i = 0; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                new_comp[comp_len] = codepoint;
+                for (uint32_t i = 0; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                new_raw[raw_len] = codepoint;
+                lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                return LOTUSKEY_ACTION_REPLACE;
+            }
+        }
+
+        if (raw_lock == 0u && comp_len > 0u && comp_len < 63u && raw_len > 0u && raw_len < 63u) {
+            /* 0a. Preserve Vietnamese oao / oeo rhymes (ngoao, khoèo, ngoẹo, loẻo, đoào) from distant o..o->ô */
+            if ((codepoint == 'o' || codepoint == 'O') && comp_len >= 2u &&
+                lk_is_plain_o_cp(comp_cps[comp_len - 2u]) &&
+                lk_is_plain_ae_cp(comp_cps[comp_len - 1u]) &&
+                lk_is_oao_oeo_prefix_ok(comp_cps, comp_len - 2u)) {
+                uint32_t new_comp[64];
+                uint32_t new_raw[64];
+                uint8_t t1 = lk_vn_cp_tone(comp_cps[comp_len - 2u]);
+                uint8_t t2 = lk_vn_cp_tone(comp_cps[comp_len - 1u]);
+                uint8_t use_t = (t2 != 0u) ? t2 : t1;
+                for (uint32_t i = 0u; i < comp_len - 2u; ++i) new_comp[i] = comp_cps[i];
+                new_comp[comp_len - 2u] = lk_strip_plain_o_cp(comp_cps[comp_len - 2u]);
+                new_comp[comp_len - 1u] = lk_apply_tone_ae_cp(comp_cps[comp_len - 1u], use_t);
+                new_comp[comp_len] = codepoint;
+                for (uint32_t i = 0u; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                new_raw[raw_len] = codepoint;
+                lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, false);
+                return LOTUSKEY_ACTION_REPLACE;
+            }
+            if (lk_is_oao_oeo_comp(comp_cps, comp_len)) {
+                uint8_t new_t = lk_telex_tone_cp(codepoint);
+                if (new_t != 0xFFu) {
+                    uint8_t cur_t = lk_vn_cp_tone(comp_cps[comp_len - 2u]);
+                    uint32_t new_comp[64];
+                    uint32_t new_raw[64];
+                    for (uint32_t i = 0u; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                    for (uint32_t i = 0u; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                    new_raw[raw_len] = codepoint;
+                    if (new_t == 0xFEu) {
+                        new_comp[comp_len - 2u] = lk_apply_tone_ae_cp(comp_cps[comp_len - 2u], 0u);
+                        lk_set_literal_session_state(session, new_comp, comp_len, new_raw, raw_len + 1u, false);
+                    } else if (cur_t == new_t) {
+                        new_comp[comp_len - 2u] = lk_apply_tone_ae_cp(comp_cps[comp_len - 2u], 0u);
+                        new_comp[comp_len] = codepoint;
+                        lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                    } else {
+                        new_comp[comp_len - 2u] = lk_apply_tone_ae_cp(comp_cps[comp_len - 2u], new_t);
+                        lk_set_literal_session_state(session, new_comp, comp_len, new_raw, raw_len + 1u, false);
+                    }
+                    return LOTUSKEY_ACTION_REPLACE;
+                } else if (codepoint >= 0x21u && codepoint <= 0x7Eu) {
+                    uint32_t new_comp[64];
+                    uint32_t new_raw[64];
+                    for (uint32_t i = 0u; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                    new_comp[comp_len] = codepoint;
+                    for (uint32_t i = 0u; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                    new_raw[raw_len] = codepoint;
+                    lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                    return LOTUSKEY_ACTION_REPLACE;
+                }
+            }
+
+            /* 0b. Promote open uơ -> ươ when a coda arrives (thuở/thuơ + ng -> thương), or early-w ưo/uwo + coda -> ươ */
+            if (lk_is_uwo_coda_cp(codepoint)) {
+                /* Open uơ -> ươ + coda */
+                if (comp_len >= 2u &&
+                    (comp_cps[comp_len - 2u] == 'u' || comp_cps[comp_len - 2u] == 'U') &&
+                    lk_is_horn_o_cp(comp_cps[comp_len - 1u]) &&
+                    !(comp_len >= 3u && lk_ascii_lower_cp(comp_cps[comp_len - 3u]) == 'q')) {
+                    uint32_t *mut_comp = (uint32_t *)(void *)(base + 0x110u);
+                    mut_comp[comp_len - 2u] = (comp_cps[comp_len - 2u] == 'U') ? 0x01AFu : 0x01B0u;
+                    lk_sync_comp_in_place(session);
+                    return (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                }
+
+                /* Composing ư + o + coda (thưo + ng -> thương, rựo + u -> rượu) when raw has single 'w' before 'o' */
+                if (comp_len >= 2u &&
+                    lk_is_horn_u_cp(comp_cps[comp_len - 2u]) &&
+                    lk_is_plain_o_cp(comp_cps[comp_len - 1u]) &&
+                    lk_raw_has_w_before_o_only(raw_cps, raw_len)) {
+                    uint32_t saved_raw[64];
+                    for (uint32_t i = 0u; i < raw_len; ++i) saved_raw[i] = raw_cps[i];
+                    saved_raw[raw_len] = codepoint;
+                    uint32_t saved_rlen = raw_len + 1u;
+                    lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                    int32_t res = (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                    lk_sync_raw_in_place(session, saved_raw, saved_rlen);
+                    lk_sync_comp_in_place(session);
+                    return res;
+                }
+
+                /* All-ASCII Smart-Bilingual restored uwo/uwo[tone]/uw[tone]o + coda -> ươ + coda */
+                if (raw_len >= 3u) {
+                    uint32_t u_pos = raw_len;
+                    int pat = 0;
+                    if (lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == 'o' &&
+                        lk_ascii_lower_cp(raw_cps[raw_len - 2u]) == 'w' &&
+                        lk_ascii_lower_cp(raw_cps[raw_len - 3u]) == 'u') {
+                        u_pos = raw_len - 3u; pat = 1;
+                    } else if (raw_len >= 4u &&
+                               lk_telex_tone_cp(raw_cps[raw_len - 1u]) >= 1u &&
+                               lk_telex_tone_cp(raw_cps[raw_len - 1u]) <= 5u &&
+                               lk_ascii_lower_cp(raw_cps[raw_len - 2u]) == 'o' &&
+                               lk_ascii_lower_cp(raw_cps[raw_len - 3u]) == 'w' &&
+                               lk_ascii_lower_cp(raw_cps[raw_len - 4u]) == 'u') {
+                        u_pos = raw_len - 4u; pat = 2;
+                    } else if (raw_len >= 4u &&
+                               lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == 'o' &&
+                               lk_telex_tone_cp(raw_cps[raw_len - 2u]) >= 1u &&
+                               lk_telex_tone_cp(raw_cps[raw_len - 2u]) <= 5u &&
+                               lk_ascii_lower_cp(raw_cps[raw_len - 3u]) == 'w' &&
+                               lk_ascii_lower_cp(raw_cps[raw_len - 4u]) == 'u') {
+                        u_pos = raw_len - 4u; pat = 3;
+                    }
+                    if (pat != 0 && lk_is_uwo_vn_onset_raw(raw_cps, u_pos)) {
+                        bool all_ascii = true;
+                        for (uint32_t i = 0u; i < comp_len; ++i) {
+                            if (comp_cps[i] >= 0x80u) { all_ascii = false; break; }
+                        }
+                        if (all_ascii) {
+                            uint32_t saved_raw[64];
+                            for (uint32_t i = 0u; i < raw_len; ++i) saved_raw[i] = raw_cps[i];
+                            saved_raw[raw_len] = codepoint;
+                            uint32_t saved_rlen = raw_len + 1u;
+
+                            lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+                            for (uint32_t i = 0u; i < u_pos; ++i) {
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[i], 0, 0, 0, 0);
+                            }
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos], 0, 0, 0, 0);
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 1u], 0, 0, 0, 0);
+                            if (pat == 1) {
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 2u], 0, 0, 0, 0);
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                            } else if (pat == 2) {
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 2u], 0, 0, 0, 0);
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 3u], 0, 0, 0, 0);
+                            } else {
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 3u], 0, 0, 0, 0);
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, 'w', 0, 0, 0, 0);
+                                lk_raw_feed_char((uint64_t)(uintptr_t)session, saved_raw[u_pos + 2u], 0, 0, 0, 0);
+                            }
+                            lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                            lk_sync_raw_in_place(session, saved_raw, saved_rlen);
+                            lk_sync_comp_in_place(session);
+                            return LOTUSKEY_ACTION_REPLACE;
+                        }
+                    }
+                }
+            }
+
+            /* 0c. Absorb trailing 2nd 'w' when ươ + coda was already auto-promoted from early single 'w' (buwongw, dduwocjw) */
+            if ((codepoint == 'w' || codepoint == 'W') && comp_len >= 3u &&
+                lk_raw_has_w_before_o_only(raw_cps, raw_len)) {
+                bool has_uwo_with_coda = false;
+                for (uint32_t i = 0u; i + 2u < comp_len; ++i) {
+                    if ((comp_cps[i] == 0x01B0u || comp_cps[i] == 0x01AFu) &&
+                        lk_is_horn_o_cp(comp_cps[i + 1u]) &&
+                        lk_is_uwo_coda_cp(comp_cps[i + 2u])) {
+                        has_uwo_with_coda = true;
+                        break;
+                    }
+                }
+                if (has_uwo_with_coda) {
+                    uint32_t new_raw[64];
+                    for (uint32_t i = 0u; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                    new_raw[raw_len] = codepoint;
+                    lk_sync_raw_in_place(session, new_raw, raw_len + 1u);
+                    lk_st32((uint64_t)(uintptr_t)(base + 0xcfcu), (uint32_t)LOTUSKEY_ACTION_CONSUMED);
+                    lk_st32((uint64_t)(uintptr_t)(base + 0xb60u), 0u);
+                    return LOTUSKEY_ACTION_CONSUMED;
+                }
+            }
+
+            /* 0d. Block strictly impossible Vietnamese rhyme syntheses (-nh/-ch+a/w, uynh/uych+w, ai/ao/ay/au/eo/iu/oe + illegal modifier) */
+            if (lk_is_impossible_vn_rhyme_key(comp_cps, comp_len, codepoint)) {
+                uint32_t new_comp[64];
+                uint32_t new_raw[64];
+                for (uint32_t i = 0u; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                new_comp[comp_len] = codepoint;
+                for (uint32_t i = 0u; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                new_raw[raw_len] = codepoint;
+                lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                return LOTUSKEY_ACTION_REPLACE;
+            }
+
+            /* 1. Standalone 'w'/'W' double-key undo at start or after consonants (ww->w, sww->sw, pww->pw, swwaggerAPI->swaggerAPI, swsw->sws, wsw->ws; preserves suww->suw) */
+            if ((codepoint == 'w' || codepoint == 'W') && raw_len >= 1u) {
+                uint32_t w_idx = raw_len;
+                bool has_u = false;
+                for (uint32_t i = 0; i < raw_len; ++i) {
+                    uint32_t l = lk_ascii_lower_cp(raw_cps[i]);
+                    if (l == 'u') {
+                        has_u = true;
+                        break;
+                    }
+                    if (l == 'w' && w_idx == raw_len) {
+                        w_idx = i;
+                    }
+                }
+                if (!has_u && w_idx < raw_len) {
+                    bool onset_consonants_only = true;
+                    for (uint32_t i = 0; i < w_idx; ++i) {
+                        if (!lk_is_ascii_consonant_cp(raw_cps[i])) {
+                            onset_consonants_only = false;
+                            break;
+                        }
+                    }
+                    bool has_horn_u = false;
+                    for (uint32_t i = 0; i < comp_len; ++i) {
+                        if (lk_is_horn_u_cp(comp_cps[i])) {
+                            has_horn_u = true;
+                            break;
+                        }
+                    }
+                    bool ends_literal_cw = (lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == 'w' &&
+                                            lk_ascii_lower_cp(comp_cps[comp_len - 1u]) == 'w');
+                    if (onset_consonants_only && (has_horn_u || ends_literal_cw)) {
+                        uint32_t new_comp[64];
+                        uint32_t new_raw[64];
+                        for (uint32_t i = 0; i < raw_len; ++i) {
+                            new_comp[i] = raw_cps[i];
+                            new_raw[i] = raw_cps[i];
+                        }
+                        new_raw[raw_len] = codepoint;
+                        lk_set_literal_session_state(session, new_comp, raw_len, new_raw, raw_len + 1u, true);
+                        return LOTUSKEY_ACTION_REPLACE;
+                    }
+                }
+            }
+
+            /* 2. Undo barred 'đ'/'Đ' when user types trailing 'd'/'D' after an already-headed syllable (e.g. doodd -> dôd) */
+            if ((codepoint == 'd' || codepoint == 'D') && comp_len >= 2u &&
+                (comp_cps[0] == 0x0111u || comp_cps[0] == 0x0110u)) {
+                uint32_t new_comp[64];
+                uint32_t new_raw[64];
+                new_comp[0] = (comp_cps[0] == 0x0110u) ? 'D' : 'd';
+                for (uint32_t i = 1; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                new_comp[comp_len] = codepoint;
+                for (uint32_t i = 0; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                new_raw[raw_len] = codepoint;
+                lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                return LOTUSKEY_ACTION_REPLACE;
+            }
+
+            /* 3. Smart Bilingual English/developer-identifier guards */
+            if (smart_bi != 0u) {
+                /* 3a. CamelCase transition (useEffect, useRef, mySQL) */
+                if (comp_len >= 2u && codepoint >= 'A' && codepoint <= 'Z') {
+                    bool all_ascii = true;
+                    bool has_lower = false;
+                    for (uint32_t i = 0; i < comp_len; ++i) {
+                        if (comp_cps[i] >= 0x80u) {
+                            all_ascii = false;
+                            break;
+                        }
+                        if (comp_cps[i] >= 'a' && comp_cps[i] <= 'z') {
+                            has_lower = true;
+                        }
+                    }
+                    if (all_ascii && has_lower) {
+                        uint32_t new_comp[64];
+                        uint32_t new_raw[64];
+                        for (uint32_t i = 0; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                        new_comp[comp_len] = codepoint;
+                        for (uint32_t i = 0; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                        new_raw[raw_len] = codepoint;
+                        lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                        return LOTUSKEY_ACTION_REPLACE;
+                    }
+                }
+
+                /* 3b. English 'deed' protection */
+                if ((codepoint == 'd' || codepoint == 'D') && raw_len == 3u &&
+                    lk_ascii_lower_cp(raw_cps[0]) == 'd' &&
+                    lk_ascii_lower_cp(raw_cps[1]) == 'e' &&
+                    lk_ascii_lower_cp(raw_cps[2]) == 'e') {
+                    uint32_t new_comp[64];
+                    for (uint32_t i = 0; i < raw_len; ++i) new_comp[i] = raw_cps[i];
+                    new_comp[raw_len] = codepoint;
+                    lk_set_literal_session_state(session, new_comp, raw_len + 1u, new_comp, raw_len + 1u, true);
+                    return LOTUSKEY_ACTION_REPLACE;
+                }
+
+                /* 3c. No-vowel acronym 'ddns' -> restore literal 'ddns' while leaving 'ddos' -> 'đó' */
+                if (comp_len == 2u && (comp_cps[0] == 0x0111u || comp_cps[0] == 0x0110u) &&
+                    lk_is_ascii_consonant_cp(comp_cps[1]) &&
+                    raw_len == 3u && lk_is_ascii_consonant_cp(codepoint)) {
+                    uint32_t new_comp[64];
+                    for (uint32_t i = 0; i < raw_len; ++i) new_comp[i] = raw_cps[i];
+                    new_comp[raw_len] = codepoint;
+                    lk_set_literal_session_state(session, new_comp, raw_len + 1u, new_comp, raw_len + 1u, true);
+                    return LOTUSKEY_ACTION_REPLACE;
+                }
+
+                /* 3d. Trailing x+<consonant> technical words (nextjs, extjs, pxls) */
+                if (comp_len >= 3u && lk_is_ascii_alpha_cp(codepoint)) {
+                    bool all_ascii = true;
+                    for (uint32_t i = 0; i < comp_len; ++i) {
+                        if (comp_cps[i] >= 0x80u) {
+                            all_ascii = false;
+                            break;
+                        }
+                    }
+                    if (all_ascii &&
+                        lk_ascii_lower_cp(comp_cps[comp_len - 2u]) == 'x' &&
+                        lk_is_ascii_consonant_cp(comp_cps[comp_len - 1u])) {
+                        uint32_t new_comp[64];
+                        uint32_t new_raw[64];
+                        for (uint32_t i = 0; i < comp_len; ++i) new_comp[i] = comp_cps[i];
+                        new_comp[comp_len] = codepoint;
+                        for (uint32_t i = 0; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                        new_raw[raw_len] = codepoint;
+                        lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                        return LOTUSKEY_ACTION_REPLACE;
+                    }
+                }
+            }
+
+            /* 4. Universal non-adjacent & intervening-letter undo without character loss (both SB=0 and SB=1) */
+            {
+                uint32_t lk = lk_ascii_lower_cp(codepoint);
+                bool has_same_circ = (lk == 'a' || lk == 'e' || lk == 'o') &&
+                                     lk_comp_has_circumflex_for(comp_cps, comp_len, lk);
+                bool has_same_w = (lk == 'w') && lk_comp_has_breve_or_horn(comp_cps, comp_len) &&
+                                  !lk_comp_has_u_before_plain_o(comp_cps, comp_len);
+                uint8_t ktone = lk_telex_tone_cp(codepoint);
+                bool has_same_tone = (ktone >= 1u && ktone <= 5u) &&
+                                     lk_comp_has_tone_val(comp_cps, comp_len, ktone);
+                bool is_immediate = (raw_len >= 1u && lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == lk);
+
+                if ((has_same_circ || has_same_w || has_same_tone) && !is_immediate) {
+                    uint32_t new_comp[64];
+                    for (uint32_t i = 0u; i < raw_len; ++i) new_comp[i] = raw_cps[i];
+                    new_comp[raw_len] = codepoint;
+                    lk_set_literal_session_state(session, new_comp, raw_len + 1u, new_comp, raw_len + 1u, true);
+                    return LOTUSKEY_ACTION_REPLACE;
+                }
+
+                if ((has_same_circ || has_same_w) && is_immediate) {
+                    uint32_t new_comp[64];
+                    uint32_t new_raw[64];
+                    for (uint32_t i = 0u; i < comp_len; ++i) {
+                        new_comp[i] = has_same_circ ? lk_strip_circumflex_cp(comp_cps[i], lk)
+                                                    : lk_strip_breve_or_horn_cp(comp_cps[i]);
+                    }
+                    new_comp[comp_len] = codepoint;
+                    for (uint32_t i = 0u; i < raw_len; ++i) new_raw[i] = raw_cps[i];
+                    new_raw[raw_len] = codepoint;
+                    lk_set_literal_session_state(session, new_comp, comp_len + 1u, new_raw, raw_len + 1u, true);
+                    return LOTUSKEY_ACTION_REPLACE;
+                }
+            }
+
+            /* 5. Prevent CAPI 'sư' + 'o' -> comp='swo' raw='swow' phantom-'w' inflation (fixes 'sword' -> 'swowrd') */
+            if (lk_ascii_lower_cp(codepoint) == 'o' && lk_is_horn_u_cp(comp_cps[comp_len - 1u]) &&
+                lk_ascii_lower_cp(raw_cps[raw_len - 1u]) == 'w') {
+                int32_t res = (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                uint32_t after_clen = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+                uint32_t after_rlen = lk_ld32((uint64_t)(uintptr_t)(base + 0x10cu));
+                if (after_clen >= 2u && after_clen < 63u && after_rlen > after_clen &&
+                    lk_ascii_lower_cp(comp_cps[after_clen - 1u]) == 'o' &&
+                    lk_ascii_lower_cp(comp_cps[after_clen - 2u]) == 'w' &&
+                    lk_ascii_lower_cp(raw_cps[after_rlen - 1u]) == 'w') {
+                    bool all_ascii = true;
+                    for (uint32_t i = 0; i < after_clen; ++i) {
+                        if (comp_cps[i] >= 0x80u) {
+                            all_ascii = false;
+                            break;
+                        }
+                    }
+                    if (all_ascii) {
+                        uint32_t clean_comp[64];
+                        for (uint32_t i = 0; i < after_clen; ++i) clean_comp[i] = comp_cps[i];
+                        lk_set_literal_session_state(session, clean_comp, after_clen, clean_comp, after_clen, true);
+                    }
+                }
+                return res;
+            }
+            /* 6. Demote open 'ươ' -> 'uơ' when user typed single trailing 'w' without a preceding 'w' before 'o' (uow->uơ, thuowr->thuở, huow->huơ; keeps uwow/u7o7/u7ow/uwo7 as ươ) */
+            if (codepoint == 'w' || codepoint == 'W' || lk_telex_tone_cp(codepoint) != 0xFFu) {
+                int32_t res = (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                uint32_t after_clen = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+                uint32_t after_rlen = lk_ld32((uint64_t)(uintptr_t)(base + 0x10cu));
+                if (after_clen >= 2u && after_clen < 64u && after_rlen > 0u && after_rlen < 64u &&
+                    (comp_cps[after_clen - 2u] == 0x01B0u || comp_cps[after_clen - 2u] == 0x01AFu) &&
+                    lk_is_horn_o_cp(comp_cps[after_clen - 1u]) &&
+                    !(after_clen >= 3u && lk_ascii_lower_cp(comp_cps[after_clen - 3u]) == 'q')) {
+                    bool has_7 = false;
+                    uint32_t last_o = after_rlen;
+                    for (uint32_t i = after_rlen; i > 0u; --i) {
+                        uint32_t l = lk_ascii_lower_cp(raw_cps[i - 1u]);
+                        if (l == '7') has_7 = true;
+                        if (last_o == after_rlen && l == 'o') last_o = i - 1u;
+                    }
+                    bool has_w_before_o = false;
+                    if (last_o < after_rlen) {
+                        for (uint32_t i = 0u; i < last_o; ++i) {
+                            if (lk_ascii_lower_cp(raw_cps[i]) == 'w') {
+                                has_w_before_o = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!has_7 && !has_w_before_o) {
+                        uint32_t *mut_comp = (uint32_t *)(void *)(base + 0x110u);
+                        mut_comp[after_clen - 2u] = (comp_cps[after_clen - 2u] == 0x01AFu) ? 'U' : 'u';
+                        lk_sync_comp_in_place(session);
+                    }
+                }
+                return res;
+            }
+            /* 7. Guard all-ASCII un-modified words (beene, queene, roomo, comoo, mamaa, themee) from false vowel deletion in lk_raw_feed_char */
+            if (raw_len == comp_len && comp_len >= 3u) {
+                uint32_t lk = lk_ascii_lower_cp(codepoint);
+                if (lk == 'a' || lk == 'e' || lk == 'o') {
+                    bool all_ascii_before = true;
+                    for (uint32_t i = 0u; i < comp_len; ++i) {
+                        if (comp_cps[i] >= 0x80u) {
+                            all_ascii_before = false;
+                            break;
+                        }
+                    }
+                    if (all_ascii_before) {
+                        uint32_t saved_raw[64];
+                        for (uint32_t i = 0u; i < raw_len; ++i) saved_raw[i] = raw_cps[i];
+                        saved_raw[raw_len] = codepoint;
+                        int32_t res = (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
+                        uint32_t after_clen = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+                        if (after_clen < comp_len) {
+                            bool after_ascii = true;
+                            for (uint32_t i = 0u; i < after_clen; ++i) {
+                                if (comp_cps[i] >= 0x80u) {
+                                    after_ascii = false;
+                                    break;
+                                }
+                            }
+                            if (after_ascii) {
+                                lk_set_literal_session_state(session, saved_raw, raw_len + 1u, saved_raw, raw_len + 1u, true);
+                                return LOTUSKEY_ACTION_REPLACE;
+                            }
+                        }
+                        return res;
+                    }
+                }
+            }
+        }
+    }
     return (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, codepoint, 0, 0, 0, 0);
 }
 LOTUSKEY_API int32_t lotuskey_feed_backspace(lotuskey_session_t session) {
+    if (session && lk_ld32((uint64_t)(uintptr_t)session) == 0u) {
+        uint8_t *base = (uint8_t *)session;
+        uint8_t raw_lock = lk_ld8((uint64_t)(uintptr_t)(base + 0x628u));
+        uint32_t comp_len = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+        uint32_t raw_len = lk_ld32((uint64_t)(uintptr_t)(base + 0x10cu));
+        const uint32_t *comp_cps = (const uint32_t *)(const void *)(base + 0x110u);
+        const uint32_t *raw_cps = (const uint32_t *)(const void *)(base + 0x00cu);
+
+        if (raw_lock != 0u) {
+            if (comp_len == 1u) {
+                lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+                base[0xd04u] = 0;
+                base[0xe04u] = 0;
+                base[0xb65u] = 0;
+                base[0xf04u] = 0;
+                lk_st32((uint64_t)(uintptr_t)(base + 0xb60u), 1u);
+                lk_st32((uint64_t)(uintptr_t)(base + 0xcfcu), (uint32_t)LOTUSKEY_ACTION_REPLACE);
+                return LOTUSKEY_ACTION_REPLACE;
+            }
+            if (comp_len > 1u && comp_len <= 64u) {
+                uint32_t new_comp[64];
+                uint32_t new_len = comp_len - 1u;
+                for (uint32_t i = 0u; i < new_len; ++i) new_comp[i] = comp_cps[i];
+                if (new_len == 1u && new_comp[0] < 0x80u) {
+                    lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+                    base[0xd04u] = 0;
+                    base[0xe04u] = 0;
+                    return (int32_t)lk_raw_feed_char((uint64_t)(uintptr_t)session, new_comp[0], 0, 0, 0, 0);
+                }
+                lk_set_literal_session_state(session, new_comp, new_len, new_comp, new_len, true);
+                return LOTUSKEY_ACTION_REPLACE;
+            }
+        } else if (lk_is_oao_oeo_comp(comp_cps, comp_len)) {
+            uint32_t new_comp[64];
+            uint32_t new_raw[64];
+            uint32_t new_clen = comp_len - 1u;
+            for (uint32_t i = 0u; i < new_clen; ++i) new_comp[i] = comp_cps[i];
+            uint32_t new_rlen = (raw_len > 0u) ? (raw_len - 1u) : 0u;
+            for (uint32_t i = 0u; i < new_rlen; ++i) new_raw[i] = raw_cps[i];
+            lk_set_literal_session_state(session, new_comp, new_clen, new_raw, new_rlen, false);
+            return LOTUSKEY_ACTION_REPLACE;
+        }
+    }
     return (int32_t)lk_raw_feed_backspace((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
 LOTUSKEY_API int32_t lotuskey_feed_key(lotuskey_session_t session, uint32_t key_code, char char_code, uint32_t modifiers) {
-    return (int32_t)lk_raw_feed_key((uint64_t)(uintptr_t)session, key_code, (uint8_t)char_code, modifiers, 0, 0);
+    if (!session) {
+        return LOTUSKEY_ACTION_PASSTHROUGH;
+    }
+    if ((modifiers & ~(uint32_t)(LOTUSKEY_MOD_SHIFT | LOTUSKEY_MOD_CAPSLOCK)) != 0u) {
+        return LOTUSKEY_ACTION_PASSTHROUGH;
+    }
+    const unsigned char uch = (unsigned char)char_code;
+    const bool is_bs_char = (uch == 0x08u || uch == 0x7Fu);
+    if ((key_code == 0x08u && (uch == 0u || is_bs_char)) ||
+        key_code == 0xFF08u ||
+        is_bs_char ||
+        ((key_code == 0x33u || key_code == 14u) && (uch == 0u || is_bs_char))) {
+        return lotuskey_feed_backspace(session);
+    }
+    if (uch == '\r' || uch == '\n' || uch == '\t') {
+        if (lotuskey_is_composing(session)) {
+            return lotuskey_commit_word(session);
+        }
+        return LOTUSKEY_ACTION_PASSTHROUGH;
+    }
+    if (uch >= 0x20u && uch <= 0x7Eu) {
+        return lotuskey_feed_char(session, (uint32_t)uch);
+    }
+    return LOTUSKEY_ACTION_PASSTHROUGH;
 }
 LOTUSKEY_API int32_t lotuskey_commit_word(lotuskey_session_t session) {
-    return (int32_t)lk_raw_commit_word((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+    if (session && lk_ld32((uint64_t)(uintptr_t)session) == 0u) {
+        uint8_t *base = (uint8_t *)session;
+        uint32_t comp_len = lk_ld32((uint64_t)(uintptr_t)(base + 0x210u));
+        const uint32_t *comp_cps = (const uint32_t *)(const void *)(base + 0x110u);
+        if (lk_ld8((uint64_t)(uintptr_t)(base + 0x628u)) != 0u ||
+            lk_is_oao_oeo_comp(comp_cps, comp_len) ||
+            lk_is_open_uwo_comp(comp_cps, comp_len)) {
+            char saved[256];
+            saved[0] = '\0';
+            if (comp_len > 0u) {
+                lk_fn_8370((uint64_t)(uintptr_t)(base + 0x110u), (uint64_t)comp_len, (uint64_t)(uintptr_t)(base + 0xd04u), 0, 0, 0);
+                const char *src_u = (const char *)(base + 0xd04u);
+                uint32_t i = 0u;
+                while (i < 255u && src_u[i] != '\0') {
+                    saved[i] = src_u[i];
+                    ++i;
+                }
+                saved[i] = '\0';
+            }
+            lk_raw_reset_session((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+            base[0xd04u] = 0;
+            base[0xe04u] = 0;
+            {
+                char *dst_b = (char *)(base + 0xb65u);
+                char *dst_f = (char *)(base + 0xf04u);
+                uint32_t i = 0u;
+                while (i < 255u && saved[i] != '\0') {
+                    dst_b[i] = saved[i];
+                    dst_f[i] = saved[i];
+                    ++i;
+                }
+                dst_b[i] = '\0';
+                dst_f[i] = '\0';
+            }
+            lk_st32((uint64_t)(uintptr_t)(base + 0xb60u), 0u);
+            lk_st32((uint64_t)(uintptr_t)(base + 0xcfcu), (uint32_t)LOTUSKEY_ACTION_COMMIT);
+            return LOTUSKEY_ACTION_COMMIT;
+        }
+    }
+    int32_t act = (int32_t)lk_raw_commit_word((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+    if (session) {
+        ((uint8_t*)session)[0xd04u] = 0;
+        ((uint8_t*)session)[0xe04u] = 0;
+    }
+    return act;
 }
 LOTUSKEY_API int32_t lotuskey_feed_char_ex(lotuskey_session_t session, uint32_t codepoint, int32_t* out_backspaces, const char** out_text) {
-    return (int32_t)lk_raw_feed_char_ex((uint64_t)(uintptr_t)session, codepoint, (uint64_t)(uintptr_t)out_backspaces, (uint64_t)(uintptr_t)out_text, 0, 0);
+    if (!session) {
+        if (out_backspaces) *out_backspaces = 0;
+        if (out_text) *out_text = "";
+        return LOTUSKEY_ACTION_PASSTHROUGH;
+    }
+    uint64_t tmp_out_text = 0;
+    int32_t act = (int32_t)lk_raw_feed_char_ex(
+        (uint64_t)(uintptr_t)session,
+        codepoint,
+        (uint64_t)(uintptr_t)out_backspaces,
+        out_text ? (uint64_t)(uintptr_t)&tmp_out_text : 0ULL,
+        0,
+        0
+    );
+    if (out_text) {
+        *out_text = (const char*)(uintptr_t)tmp_out_text;
+    }
+    return act;
 }
 LOTUSKEY_API int32_t lotuskey_get_last_action(lotuskey_session_t session) {
     return (int32_t)lk_raw_get_last_action((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
@@ -16874,15 +17955,36 @@ LOTUSKEY_API bool lotuskey_is_composing(lotuskey_session_t session) {
     return (bool)(lk_raw_is_composing((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0) & 1);
 }
 LOTUSKEY_API const char* lotuskey_get_composing_text(lotuskey_session_t session) {
-    return (const char*)(uintptr_t)lk_raw_get_composing_text((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
+    if (!session) return "";
+    lk_refresh_utf8_cache(session);
+    return (const char*)((const uint8_t*)session + 0xd04u);
 }
 LOTUSKEY_API const char* lotuskey_get_raw_text(lotuskey_session_t session) {
+    if (!session) return "";
     return (const char*)(uintptr_t)lk_raw_get_raw_text((uint64_t)(uintptr_t)session, 0, 0, 0, 0, 0);
 }
 LOTUSKEY_API void lotuskey_append_context(lotuskey_session_t session, const char* context_word) {
+    if (!session || !context_word) return;
+    size_t len = strlen(context_word);
+    if (len > 512u) {
+        const char* tail = context_word + (len - 512u);
+        while (*tail && (((unsigned char)*tail & 0xC0u) == 0x80u)) {
+            tail++;
+        }
+        context_word = tail;
+    }
     lk_raw_append_context((uint64_t)(uintptr_t)session, (uint64_t)(uintptr_t)context_word, 0, 0, 0, 0);
 }
 LOTUSKEY_API void lotuskey_sync_armed_word(lotuskey_session_t session, const char* before_context_utf8) {
+    if (!session || !before_context_utf8) return;
+    size_t len = strlen(before_context_utf8);
+    if (len > 1024u) {
+        const char* tail = before_context_utf8 + (len - 1024u);
+        while (*tail && (((unsigned char)*tail & 0xC0u) == 0x80u)) {
+            tail++;
+        }
+        before_context_utf8 = tail;
+    }
     lk_raw_sync_armed_word((uint64_t)(uintptr_t)session, (uint64_t)(uintptr_t)before_context_utf8, 0, 0, 0, 0);
 }
 LOTUSKEY_API const char* lotuskey_get_version(void) {
