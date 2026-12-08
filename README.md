@@ -42,7 +42,14 @@ Bộ gõ tiếng Việt nhẹ, nhanh và dễ dùng cho **Windows 10/11** (`x64`
   - **`LotusKey-2.5.0-win-arm64-portable.zip`** — Bản gốc ARM64 cho Windows Snapdragon / ARM64.
 
 ### Linux
-- Tải sẵn gói cài đặt cho Debian/Ubuntu (`.deb`), Fedora/openSUSE (`.rpm`), Arch (`.pkg.tar.zst`), `.AppImage` hoặc `.run` tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest).
+- **Ubuntu / Linux Mint / Pop!_OS (PPA chính thức — `22.04`, `24.04`, `26.04`, `amd64` & `arm64`):**
+  ```bash
+  sudo add-apt-repository ppa:victorpham/lotuskey
+  sudo apt update
+  sudo apt install ibus-lotuskey
+  ```
+  *(Xem trang gói tại [Launchpad PPA](https://launchpad.net/~victorpham/+archive/ubuntu/lotuskey).)*
+- Hoặc tải sẵn gói cài đặt cho Debian/Ubuntu (`.deb`), Fedora/openSUSE (`.rpm`), Arch (`.pkg.tar.zst`), `.AppImage` hoặc `.run` tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest).
 - Hoặc cài trực tiếp từ mã nguồn:
   ```bash
   ./install.sh

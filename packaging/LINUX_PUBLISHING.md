@@ -38,21 +38,22 @@ Tài liệu tổng hợp toàn bộ bộ cấu hình đã chuẩn bị sẵn cho
 ---
 
 ## 3. Ubuntu / Linux Mint / Pop!_OS — Ubuntu PPA (Launchpad)
-- **Thư mục chuẩn bị sẵn:** `packaging/debian/` (`source/format`, `control`, `rules`, `changelog`, `copyright`, `ibus-lotuskey.conffiles`, `ibus-lotuskey.postinst`, `ibus-lotuskey.postrm`)
-- **Các bước đẩy source package lên Launchpad PPA (chạy trên Ubuntu hoặc WSL Ubuntu):**
+- **PPA chính thức đã kích hoạt & build xong (`22.04 jammy`, `24.04 noble`, `26.04 resolute` — `amd64` & `arm64`):**
+  - URL: https://launchpad.net/~victorpham/+archive/ubuntu/lotuskey
+  - Thư mục cấu hình nguồn: `packaging/debian/` (`source/format`, `control`, `rules`, `changelog`, `copyright`, `ibus-lotuskey.conffiles`, `ibus-lotuskey.postinst`, `ibus-lotuskey.postrm`)
+- Người dùng cài đặt bằng:
   ```bash
-  # Chuẩn bị mã nguồn gốc và thư mục debian/
+  sudo add-apt-repository ppa:victorpham/lotuskey
+  sudo apt update && sudo apt install ibus-lotuskey
+  ```
+- Để cập nhật bản mới lên PPA sau này (trên Ubuntu/WSL Ubuntu):
+  ```bash
   VER=2.5.0
   git archive --format=tar.gz --prefix="ibus-lotuskey-${VER}/" HEAD -o "../ibus-lotuskey_${VER}.orig.tar.gz"
   ln -s packaging/debian debian
-  debuild -S -sa -k<GPG_KEY_ID>
+  debuild -S -sa -k3C430A0D64C57C23E00BD7D1A81B251857D7FD4C
   rm debian
-  dput ppa:<launchpad-user>/lotuskey "../ibus-lotuskey_${VER}-1_source.changes"
-  ```
-- Người dùng cài đặt bằng:
-  ```bash
-  sudo add-apt-repository ppa:<launchpad-user>/lotuskey
-  sudo apt update && sudo apt install ibus-lotuskey
+  dput ppa:victorpham/lotuskey "../ibus-lotuskey_${VER}-1_source.changes"
   ```
 
 ---
