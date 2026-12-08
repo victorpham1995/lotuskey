@@ -6,6 +6,11 @@
 
 Bộ gõ tiếng Việt nhẹ, nhanh và dễ dùng cho **Windows 10/11** (`x64` & `ARM64`) và **Linux**, giao diện gọn gàng, hỗ trợ song ngữ Việt / Anh.
 
+[![Latest Release](https://img.shields.io/github/v/release/victorpham1995/lotuskey?label=Release&color=0f766e)](https://github.com/victorpham1995/lotuskey/releases/latest)
+[![CI](https://github.com/victorpham1995/lotuskey/actions/workflows/ci.yml/badge.svg)](https://github.com/victorpham1995/lotuskey/actions/workflows/ci.yml)
+[![Ubuntu PPA](https://img.shields.io/badge/Ubuntu%20PPA-ppa%3Avictorpham%2Flotuskey-E95420?logo=ubuntu&logoColor=white)](https://launchpad.net/~victorpham/+archive/ubuntu/lotuskey)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 [![Tải trên Microsoft Store](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9NX0XZC6FHPP)
 
 ---
@@ -36,8 +41,7 @@ Bộ gõ tiếng Việt nhẹ, nhanh và dễ dùng cho **Windows 10/11** (`x64`
 
 ### Windows (Windows 10 / 11)
 - **Microsoft Store (Khuyên dùng — `x64` & `ARM64`, đã ký số và tự cập nhật):** [Tải Lotus Key trên Microsoft Store](https://apps.microsoft.com/detail/9NX0XZC6FHPP)
-- Hoặc tải bản cài đặt / bản di động tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest):
-  - **`LotusKey-2.5.0-win64-setup.exe`** — Bộ cài đặt đầy đủ cho Windows x64 (có tùy chọn khởi động cùng Windows).
+- Hoặc tải bản di động (không cần cài đặt) tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest):
   - **`LotusKey-2.5.0-win64-portable.zip`** — Bản di động Windows x64, giải nén và mở `LotusKey.exe`.
   - **`LotusKey-2.5.0-win-arm64-portable.zip`** — Bản gốc ARM64 cho Windows Snapdragon / ARM64.
 

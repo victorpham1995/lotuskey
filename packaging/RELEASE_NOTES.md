@@ -12,15 +12,17 @@
 
 ### Bản cài đặt / Downloads
 
-#### Windows (Windows 10 / 11 x64)
+#### Windows (Windows 10 / 11 x64 & ARM64)
 | Gói | File | Ghi chú |
 |---|---|---|
-| Bộ cài đặt (Inno Setup) | `LotusKey-2.5.0-win64-setup.exe` | Cài đặt đầy đủ `LotusKey.exe` + `lotuskey_tsf64.dll` + `lotuskey_tsf32.dll`, tùy chọn khởi động cùng Windows |
-| Bản di động (Portable) | `LotusKey-2.5.0-win64-portable.zip` | Giải nén và chạy trực tiếp `LotusKey.exe` (không cần cài đặt) |
+| Microsoft Store (x64 & ARM64, khuyên dùng) | [apps.microsoft.com/detail/9NX0XZC6FHPP](https://apps.microsoft.com/detail/9NX0XZC6FHPP) | Đã ký số bởi Microsoft & tự động cập nhật qua Store |
+| Bản di động x64 (Portable) | `LotusKey-2.5.0-win64-portable.zip` | Giải nén và chạy trực tiếp `LotusKey.exe` (không cần cài đặt) |
+| Bản di động ARM64 (Portable) | `LotusKey-2.5.0-win-arm64-portable.zip` | Bản gốc ARM64 cho máy Windows Snapdragon / ARM64 — giải nén và chạy trực tiếp `LotusKey.exe` |
 
 #### Linux (`x86_64` / `aarch64`)
 | Distro | File (`x86_64` / `aarch64`) | Cài đặt |
 |---|---|---|
+| Ubuntu 22.04 / 24.04 / 26.04 / Mint / Pop!_OS (PPA chính thức) | [ppa:victorpham/lotuskey](https://launchpad.net/~victorpham/+archive/ubuntu/lotuskey) | `sudo add-apt-repository ppa:victorpham/lotuskey && sudo apt update && sudo apt install ibus-lotuskey` |
 | Debian / Ubuntu ≥ 22.04 / Mint / Pop!_OS / Zorin | `ibus-lotuskey_2.5.0_amd64.deb` / `ibus-lotuskey_2.5.0_arm64.deb` | `sudo apt install ./ibus-lotuskey_2.5.0_*.deb` |
 | Fedora / RHEL / Rocky / Alma / Nobara | `ibus-lotuskey-2.5.0-1.x86_64.fedora.rpm` | `sudo dnf install ./ibus-lotuskey-*.fedora.rpm` |
 | openSUSE Tumbleweed / Leap | `ibus-lotuskey-2.5.0-1.x86_64.opensuse.rpm` | `sudo zypper install --allow-unsigned-rpm ./ibus-lotuskey-*.opensuse.rpm` |
