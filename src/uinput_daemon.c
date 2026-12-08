@@ -933,7 +933,7 @@ int main(int argc, char **argv) {
                 }
                 lotus_raw_buffer_append(st.raw_typed, &st.raw_typed_len, sizeof(st.raw_typed), ch);
 
-                int32_t act = LOTUSKEY_ACTION_NONE;
+                int32_t act = LOTUSKEY_ACTION_PASSTHROUGH;
                 if (!lotus_apply_quick_telex(st.session, st.input_method, st.quick_telex,
                                            raw_before_key, effective_ch) &&
                     !lotus_apply_telex_pre_feed_correction(st.session, st.input_method,

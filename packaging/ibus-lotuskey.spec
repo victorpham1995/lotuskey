@@ -74,6 +74,10 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || :
 /usr/share/metainfo/org.freedesktop.IBus.LotusKey.metainfo.xml
 
 %changelog
+* Sun Dec 07 2026 Victor Pham - 2.5.0-1
+- Add customizable shortcut trigger mode (Auto or single/combo hotkey across IBus/UInput/GTK)
+- Improve Telex free-order typing, repeated-key handling, and non-adjacent undo
+
 * Sat Nov 14 2026 Victor Pham - 2.2.1-1
 - Add 9 flat SVG flag/badge/symbolic icons, lotuskey-autostart, AppStream metainfo, and uinput module autoload
 - Fix IBusEngine ABI layout crash, stale IBus socket and settings panel startup
