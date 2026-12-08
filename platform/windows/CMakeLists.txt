@@ -44,12 +44,13 @@ if(MSVC)
         /DEPENDENTLOADFLAG:0x800
         "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},4>:/SAFESEH>"
         "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:/HIGHENTROPYVA>"
-        "$<$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>:/CETCOMPAT>"
+        "$<$<AND:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,$<NOT:$<STREQUAL:${CMAKE_GENERATOR_PLATFORM},ARM64>>,$<NOT:$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},ARM64>>,$<NOT:$<STREQUAL:${CMAKE_SYSTEM_PROCESSOR},aarch64>>>:/CETCOMPAT>"
     )
 else()
     add_compile_options(
         -finput-charset=UTF-8
-        -fexec-charset=UTF-8
+        "$<$<NOT:$<C_COMPILER_ID:Clang>>:$<$<COMPILE_LANGUAGE:C>:-fexec-charset=UTF-8>>"
+        "$<$<NOT:$<CXX_COMPILER_ID:Clang>>:$<$<COMPILE_LANGUAGE:CXX>:-fexec-charset=UTF-8>>"
         -fstack-protector-strong
         "$<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>"
         "$<$<CONFIG:Release>:-ffunction-sections>"
