@@ -20,8 +20,8 @@ options=('!strip' '!debug')
 install=ibus-lotuskey.install
 source_x86_64=("${url}/releases/download/v${pkgver}/lotuskey-${pkgver}-linux-x86_64.tar.gz")
 source_aarch64=("${url}/releases/download/v${pkgver}/lotuskey-${pkgver}-linux-aarch64.tar.gz")
-sha256sums_x86_64=('SKIP')
-sha256sums_aarch64=('SKIP')
+sha256sums_x86_64=('a7a459769fe95e03b0d3114b28491fa41fda3000f4fbd88dc3fd26dbc7aa5b19')
+sha256sums_aarch64=('da29516f297af9d4ce3fa3e982e4f257765cd71f16f87f435bef14ac6d3230d8')
 
 package() {
     cd "${srcdir}/lotuskey-${pkgver}-linux-${CARCH}"

@@ -1,0 +1,8 @@
+app: LotusKey
+binpatch: false
+
+ingredients:
+  ghreleases:
+    - victorpham1995/lotuskey
+  releases:
+    - https://github.com/victorpham1995/lotuskey/releases

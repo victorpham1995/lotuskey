@@ -1,0 +1,8 @@
+ibus-lotuskey (2.5.0-1) noble; urgency=medium
+
+  * Release v2.5.0: add customizable shortcut trigger mode (Auto or click-to-record
+    single/combo hotkey across IBus/UInput/GTK), improve Telex free-order typing
+    and non-adjacent undo without character loss, and fix LOTUSKEY_ACTION_PASSTHROUGH
+    in uinput_daemon.c.
+
+ -- Victor Pham <longphamhoang108@gmail.com>  Tue, 08 Dec 2026 19:59:00 +0700

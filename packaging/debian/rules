@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -f bin/ibus-engine-lotuskey bin/lotuskey-uinput lib/libLotusKeyCAPI.so lib/libLotusKeyCAPI.so.0
+
+override_dh_auto_build:
+	BUILD_CAPI_FROM_SOURCE=1 bash packaging/build_binaries.sh
+
+override_dh_auto_test:
+	python3 -m unittest discover -s tests -p "test_*.py"
+
+override_dh_auto_install:
+	bash packaging/stage_install.sh $(CURDIR)/debian/ibus-lotuskey /lib/udev/rules.d
+
+override_dh_shlibdeps:
+	dh_shlibdeps -- -l$(CURDIR)/debian/ibus-lotuskey/usr/lib/lotuskey
