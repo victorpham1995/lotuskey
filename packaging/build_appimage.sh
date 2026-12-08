@@ -156,8 +156,8 @@ TOOL="${APPIMAGETOOL:-}"
 if [ -z "$TOOL" ]; then
     APPIMAGETOOL_VER="1.9.0"
     case "$ARCH" in
-        x86_64)  EXPECTED_SHA="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03" ;;
-        aarch64) EXPECTED_SHA="d6a061996de690434996c2a523eafedd0a23780aaf02d69ce364537e71607e94" ;;
+        x86_64)  EXPECTED_SHA="46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1" ;;
+        aarch64) EXPECTED_SHA="04f45ea45b5aa07bb2b071aed9dbf7a5185d3953b11b47358c1311f11ea94a96" ;;
         *) echo "[ERR] Unsupported AppImage arch: $ARCH" >&2; exit 1 ;;
     esac
     TOOL="$WORK_DIR/appimagetool"
