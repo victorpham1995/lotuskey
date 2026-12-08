@@ -65,15 +65,16 @@ Tài liệu tổng hợp toàn bộ bộ cấu hình đã chuẩn bị sẵn cho
 ---
 
 ## 5. Pacstall (Ubuntu / Debian community store)
-- **File chuẩn bị sẵn:** `packaging/pacstall/ibus-lotuskey-bin.pacscript`
-- Fork repo `https://github.com/pacstall/pacstall-programs`, chép file vào `packages/ibus-lotuskey-bin/ibus-lotuskey-bin.pacscript`, rồi mở Pull Request.
-- Người dùng cài bằng: `pacstall -I ibus-lotuskey-bin`.
+- **File chuẩn bị sẵn:** `packaging/pacstall/ibus-lotuskey-deb.pacscript` và `packaging/pacstall/.SRCINFO`
+- **Pull Request đã mở:** https://github.com/pacstall/pacstall-programs/pull/9726 (`pre-commit.ci - pr` đã PASS)
+- Sau khi PR được merge, người dùng cài đặt bằng: `pacstall -I ibus-lotuskey-deb`.
 
 ---
 
 ## 6. AppImageHub (`appimage.github.io`)
-- **File chuẩn bị sẵn:** `packaging/appimagehub/LotusKey.yml`
-- Fork repo `https://github.com/AppImage/appimage.github.io`, chép file vào `database/LotusKey/LotusKey.yml`, rồi mở Pull Request.
+- **File chuẩn bị sẵn:** `packaging/appimagehub/LotusKey`
+- **Pull Request đã mở:** https://github.com/AppImage/appimage.github.io/pull/13263
+- *Lưu ý:* CI của AppImageHub chạy thử trong container tối giản không cài sẵn `gir1.2-gtk-3.0` nên báo thiếu `Namespace Gtk` — bản AppImage của LotusKey dùng GTK3/IBus của hệ thống host.
 
 ---
 
