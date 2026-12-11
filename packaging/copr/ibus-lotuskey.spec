@@ -2,10 +2,10 @@
 # For COPR: point "Spec File" to packaging/copr/ibus-lotuskey.spec in GitHub SCM build method.
 %global debug_package %{nil}
 %global __arch_install_post %{nil}
-%global commit 6d251957cdc0d51b7d97491bb7b1572e85a7e010
+%global commit a2455eaf202a48f80486a80c2c5c37e8329c2bfc
 
 Name:           ibus-lotuskey
-Version:        2.5.0
+Version:        2.5.1
 Release:        1%{?dist}
 Summary:        Vietnamese Input Method Engine for Linux (IBus / Fcitx5 / UInput)
 
@@ -81,6 +81,10 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || :
 /usr/share/metainfo/org.freedesktop.IBus.LotusKey.metainfo.xml
 
 %changelog
+* Sat Dec 12 2026 Victor Pham - 2.5.1-1
+- Harden Windows hook watchdog, UIA URL cache invalidation, and desktop/sleep recovery
+- Add competing Vietnamese IME startup detection and optional cleanup prompt
+
 * Tue Dec 08 2026 Victor Pham - 2.5.0-1
 - Add customizable shortcut trigger mode (Auto or click-to-record single/combo hotkey)
 - Fix LOTUSKEY_ACTION_PASSTHROUGH in uinput_daemon.c and improve Telex rules

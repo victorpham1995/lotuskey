@@ -1,7 +1,7 @@
 # Maintainer: Victor Pham <https://github.com/victorpham1995/lotuskey>
 pkgname=ibus-lotuskey-bin
 _pkgname=ibus-lotuskey
-pkgver=2.5.0
+pkgver=2.5.1
 pkgrel=1
 pkgdesc="Vietnamese Input Method Engine for Linux (IBus / Fcitx5 / UInput) - Prebuilt Binary"
 arch=('x86_64' 'aarch64')
@@ -20,8 +20,8 @@ options=('!strip' '!debug')
 install=ibus-lotuskey.install
 source_x86_64=("${url}/releases/download/v${pkgver}/lotuskey-${pkgver}-linux-x86_64.tar.gz")
 source_aarch64=("${url}/releases/download/v${pkgver}/lotuskey-${pkgver}-linux-aarch64.tar.gz")
-sha256sums_x86_64=('a7a459769fe95e03b0d3114b28491fa41fda3000f4fbd88dc3fd26dbc7aa5b19')
-sha256sums_aarch64=('da29516f297af9d4ce3fa3e982e4f257765cd71f16f87f435bef14ac6d3230d8')
+sha256sums_x86_64=('999aca3237f6cbd7a0ba9d5e92124ec472384efc0ba68e017dcc95edfd2045b3')
+sha256sums_aarch64=('f869d0dc03862382c687a20cd176444fc2bac09f2bc12c55f8c757c51e2b8955')
 
 package() {
     cd "${srcdir}/lotuskey-${pkgver}-linux-${CARCH}"
