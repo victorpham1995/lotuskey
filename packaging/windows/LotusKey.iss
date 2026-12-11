@@ -1,9 +1,9 @@
 ; LotusKey Windows Installer Script (Inno Setup 6)
 ; Build from repository root:
-;   iscc /DMyAppVersion=2.5.0 packaging\windows\LotusKey.iss
+;   iscc /DMyAppVersion=2.5.1 packaging\windows\LotusKey.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.5.0"
+  #define MyAppVersion "2.5.1"
 #endif
 #ifndef MyAppName
   #define MyAppName "Lotus Key"

@@ -1538,6 +1538,99 @@ void test_macro_trigger_modes() {
     }
 }
 
+void test_hook_stability_and_uia_recovery() {
+    std::printf("\n[Test] Safe Mouse/Idle Dead-Hook Detection & UIA URL Cache Recovery\n");
+
+    // 1. Safe Mouse-vs-OS-Input + UIPI + Periodic Idle Refresh watchdog
+    {
+        HookEngine eng;
+        eng.note_hook_event_seen(10000);
+        eng.note_mouse_activity(10200);
+
+        // Recent hook activity -> never evicted
+        expect_true("Healthy hook activity inside window does not trigger eviction",
+                    !eng.is_hook_silently_evicted(11000, 500, false));
+
+        // Recent mouse activity explains silent hook -> never evicted
+        eng.note_mouse_activity(13200);
+        expect_true("Recent mouse movement explains silent keyboard hook",
+                    !eng.is_hook_silently_evicted(13500, 300, false));
+
+        // Elevated Admin foreground window (UIPI) blocks LL hook -> never trigger false eviction
+        expect_true("Elevated UIPI foreground suppresses false hook eviction",
+                    !eng.is_hook_silently_evicted(20000, 300, true));
+
+        // No OS input recently -> idle computer should not trigger silent eviction
+        expect_true("Idle OS input does not trigger silent eviction",
+                    !eng.is_hook_silently_evicted(20000, 5000, false));
+
+        // Recent OS input (500ms ago), silent mouse (>2.5s), silent hook (>2.5s), non-elevated -> evicted!
+        expect_true("Unexplained recent OS input with silent hook & mouse triggers eviction",
+                    eng.is_hook_silently_evicted(20000, 500, false) &&
+                    eng.needs_hook_reinstall(20000, 500, false));
+
+        // Periodic idle refresh: only when idle >= 3s and >= 10 minutes elapsed
+        expect_true("Periodic refresh does not fire during active typing",
+                    !eng.should_periodic_idle_refresh(700000, 500));
+
+        // Hook event seen restores healthy hook state
+        eng.note_hook_event_seen(19800);
+        expect_true("Hook event seen clears eviction state",
+                    !eng.is_hook_silently_evicted(20000, 500, false));
+    }
+
+    // 2. Stale UIA URL bar cache never permanently disables Vietnamese inside browser page content
+    {
+        clear_cached_uia_states();
+        SimulatedEditor ed;
+        WinConfig cfg = WinConfigManager::default_config();
+        cfg.enabled = true;
+        cfg.auto_disable_url_bar = true;
+        cfg.smart_bilingual = false;
+        ed.engine.apply_config(cfg);
+
+        HWND chrome_hwnd = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(0x5678));
+        record_cached_uia_url_bar_state(chrome_hwnd, true);
+        ed.fg.current.hwnd = chrome_hwnd;
+        ed.fg.current.exe_name = "chrome.exe";
+        ed.fg.current.window_class = "Chrome_WidgetWin_1";
+        ed.fg.current.focus_class = "Chrome_RenderWidgetHostHWND";
+        ed.fg.current.is_password_field = false;
+        ed.fg.current.is_url_or_password_field = true; // Simulate stale carried flag
+        ed.engine.notify_focus_changed(ed.fg.current);
+
+        ed.type_ascii("vieejt");
+        expect_eq_str("Stale URL flag ignored in Chrome_RenderWidgetHostHWND",
+                      "vi\xe1\xbb\x87" "t", ed.screen);
+
+        // Mouse click clears stale UIA URL cache and re-enables engine when focus isn't an Omnibox class
+        ed.reset_screen();
+        record_cached_uia_url_bar_state(chrome_hwnd, true);
+        ed.fg.current.focus_class = "Intermediate D3D Window";
+        ed.fg.current.is_url_or_password_field = query_cached_uia_url_bar_state(chrome_hwnd);
+        ed.engine.notify_focus_changed(ed.fg.current);
+        expect_true("Before click, UIA URL cache disables engine", !ed.engine.is_enabled());
+        ed.engine.notify_mouse_click();
+        expect_true("Mouse click clears UIA URL cache and re-enables engine",
+                    !query_cached_uia_url_bar_state(chrome_hwnd) && ed.engine.is_enabled());
+        ed.fg.current.is_url_or_password_field = query_cached_uia_url_bar_state(chrome_hwnd);
+        ed.type_ascii("vieejt");
+        expect_eq_str("Mouse click clears stale UIA URL cache",
+                      "vi\xe1\xbb\x87" "t", ed.screen);
+
+        // Password fields remain strictly bypassed unconditionally
+        ed.reset_screen();
+        ed.fg.current.focus_class = "Chrome_RenderWidgetHostHWND";
+        ed.fg.current.is_password_field = true;
+        ed.fg.current.is_url_or_password_field = true;
+        ed.engine.notify_focus_changed(ed.fg.current);
+        ed.type_ascii("vieejt");
+        expect_eq_str("Password field still stays raw English", "vieejt", ed.screen);
+
+        clear_cached_uia_states();
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1559,6 +1652,7 @@ int main() {
     test_qrst_engine_regressions();
     test_explore_hook_regressions();
     test_macro_trigger_modes();
+    test_hook_stability_and_uia_recovery();
 
     std::printf("\n=== Summary: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail > 0 ? 1 : 0;

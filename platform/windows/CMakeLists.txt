@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 # Read canonical version from packaging/VERSION if present
-set(LOTUSKEY_VERSION_STR "2.5.0")
+set(LOTUSKEY_VERSION_STR "2.5.1")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/VERSION")
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/VERSION" _lk_ver_raw)
     string(STRIP "${_lk_ver_raw}" _lk_ver_clean)
@@ -222,6 +222,7 @@ endif()
 add_library(lotuskey_win_system STATIC
     src/app_tracker.cpp
     src/autostart_win.cpp
+    src/ime_conflict_win.cpp
     src/win_sound.cpp
 )
 

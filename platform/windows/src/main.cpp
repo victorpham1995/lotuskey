@@ -19,6 +19,7 @@
 #include "autostart_win.h"
 #include "converter_dialog.h"
 #include "hook_engine.h"
+#include "ime_conflict_win.h"
 #include "input_sender.h"
 #include "lotus_strings.h"
 #include "lotus_theme.h"
@@ -33,11 +34,20 @@
 #include "win_sound.h"
 
 #ifndef LOTUSKEY_APP_VERSION
-#define LOTUSKEY_APP_VERSION "2.5.0"
+#define LOTUSKEY_APP_VERSION "2.5.1"
 #endif
 
 #ifndef WM_WTSSESSION_CHANGE
 #define WM_WTSSESSION_CHANGE 0x02B1
+#endif
+#ifndef WTS_CONSOLE_CONNECT
+#define WTS_CONSOLE_CONNECT 0x1
+#endif
+#ifndef WTS_REMOTE_CONNECT
+#define WTS_REMOTE_CONNECT 0x3
+#endif
+#ifndef WTS_SESSION_LOCK
+#define WTS_SESSION_LOCK 0x7
 #endif
 #ifndef WTS_SESSION_UNLOCK
 #define WTS_SESSION_UNLOCK 0x8
@@ -53,6 +63,9 @@
 #endif
 #ifndef PBT_APMRESUMESUSPEND
 #define PBT_APMRESUMESUSPEND 0x0007
+#endif
+#ifndef PBT_POWERSETTINGCHANGE
+#define PBT_POWERSETTINGCHANGE 0x8013
 #endif
 
 #ifndef MOD_NOREPEAT
@@ -99,6 +112,8 @@ constexpr wchar_t kHiddenWindowClassName[] = L"LotusKeyHiddenMsgWnd_v1";
 constexpr UINT_PTR kTimerGraveQuickMenuId = 1001;
 constexpr UINT_PTR kTimerSaveConfigId = 1002;
 constexpr UINT_PTR kTimerHookHealthId = 1003;
+constexpr UINT_PTR kTimerDesktopSwitchId = 1004;
+constexpr UINT_PTR kTimerConflictCheckId = 1005;
 constexpr int kHotKeyConverterId = 1;
 
 // Custom WM_APP hooks shared across LOT-7 / LOT-8 / LOT-9 integration
@@ -114,6 +129,17 @@ constexpr UINT WM_APP_FOREGROUND_SYNC   = WM_APP + 0x51;
 constexpr UINT WM_APP_WIN_EVENT_FG      = WM_APP + 0x52;
 constexpr UINT WM_APP_TSF_REG_FAILED    = WM_APP + 0x53;
 constexpr UINT WM_APP_UIA_STATE_UPDATED = WM_APP + 0x54;
+constexpr UINT WM_APP_DESKTOP_SWITCH    = WM_APP + 0x55;
+
+constexpr GUID kGuidConsoleDisplayState = {
+    0x6FE69556u, 0x704Au, 0x47A0u, { 0x8Fu, 0x24u, 0xC2u, 0x8Du, 0x93u, 0x6Fu, 0xDAu, 0x47u }
+};
+
+struct LotusPowerBroadcastSetting {
+    GUID PowerSetting;
+    DWORD DataLength;
+    UCHAR Data[1];
+};
 
 void diag_log(const wchar_t* event_tag, DWORD code = 0) {
     static std::mutex s_diag_mu;
@@ -271,6 +297,10 @@ struct AppContext {
     bool config_save_dirty = false;
     bool wts_registered = false;
     HANDLE suspend_notify_handle = nullptr;
+    HANDLE display_power_notify_handle = nullptr;
+    bool display_was_off = false;
+    int desktop_switch_retries = 0;
+    bool conflict_prompt_shown = false;
     ForegroundInfo pending_fg{};
     bool has_pending_fg = false;
     HICON host_icon_big = nullptr;
@@ -284,6 +314,9 @@ struct AppContext {
         bool do_tsf = false;
         bool force_tsf = false;
         bool use_ime = false;
+        bool do_save_config = false;
+        std::string save_config_dir;
+        WinConfig save_config_snapshot;
     };
     std::mutex sys_sync_mu;
     std::condition_variable sys_sync_cv;
@@ -304,6 +337,74 @@ void stop_sys_sync_worker(AppContext& app) {
     }
 }
 
+void ensure_sys_sync_worker_locked(AppContext& app) {
+    if (app.sys_sync_thread.joinable()) {
+        return;
+    }
+    app.sys_sync_thread = std::thread([&app]() {
+        for (;;) {
+            AppContext::SysSyncTask task;
+            {
+                std::unique_lock<std::mutex> lk(app.sys_sync_mu);
+                app.sys_sync_cv.wait(lk, [&]() {
+                    return app.sys_sync_stop || app.sys_sync_pending;
+                });
+                if (app.sys_sync_stop) break;
+                task = app.pending_sys_sync;
+                app.pending_sys_sync = AppContext::SysSyncTask{};
+                app.sys_sync_pending = false;
+            }
+
+            if (task.do_save_config && !task.save_config_dir.empty()) {
+                WinConfigManager::save_to_dir(task.save_config_dir, task.save_config_snapshot);
+            }
+
+            if (task.do_autostart) {
+                AutostartOptions as_opts;
+                as_opts.task_name = AutostartWin::user_scoped_task_name();
+                as_opts.cleanup_legacy_task = true;
+                if (task.force_autostart) {
+                    app.autostart.sync(task.autostart_enabled, task.run_as_admin, as_opts);
+                } else {
+                    const std::string expected_cmd =
+                        AutostartWin::build_run_command(AutostartWin::current_exe_path(), true);
+                    std::string actual_cmd;
+                    const bool reg_on = AutostartWin::is_registry_run_enabled(as_opts, &actual_cmd);
+                    if (task.autostart_enabled) {
+                        if (task.run_as_admin) {
+                            if (reg_on || !app.autostart.is_task_scheduled(as_opts)) {
+                                app.autostart.sync(true, true, as_opts);
+                            }
+                        } else if (!reg_on || actual_cmd != expected_cmd) {
+                            app.autostart.sync(true, false, as_opts);
+                        }
+                    } else if (app.autostart.is_any_autostart_configured(as_opts) ||
+                               app.autostart.is_task_scheduled(AutostartOptions{})) {
+                        app.autostart.sync(false, task.run_as_admin, as_opts);
+                    }
+                }
+            }
+
+            if (task.do_tsf) {
+                bool ok = true;
+                if (task.force_tsf) {
+                    TsfRegistrationResult r = task.use_ime
+                        ? app.tsf_manager.register_tsf_dlls()
+                        : app.tsf_manager.unregister_tsf_dlls();
+                    ok = r.ok;
+                } else if (task.use_ime && !TsfManager::is_tsf_registered_in_registry()) {
+                    TsfRegistrationResult r = app.tsf_manager.register_tsf_dlls();
+                    ok = r.ok;
+                }
+                HWND target_hwnd = app.sys_sync_notify_hwnd.load(std::memory_order_acquire);
+                if (task.force_tsf && task.use_ime && !ok && target_hwnd) {
+                    PostMessageW(target_hwnd, WM_APP_TSF_REG_FAILED, 0, 0);
+                }
+            }
+        }
+    });
+}
+
 void enqueue_sys_sync(
     AppContext& app,
     bool do_autostart,
@@ -313,66 +414,7 @@ void enqueue_sys_sync(
 ) {
     std::lock_guard<std::mutex> lock(app.sys_sync_mu);
     if (app.sys_sync_stop) return;
-    if (!app.sys_sync_thread.joinable()) {
-        app.sys_sync_thread = std::thread([&app]() {
-            for (;;) {
-                AppContext::SysSyncTask task;
-                {
-                    std::unique_lock<std::mutex> lk(app.sys_sync_mu);
-                    app.sys_sync_cv.wait(lk, [&]() {
-                        return app.sys_sync_stop || app.sys_sync_pending;
-                    });
-                    if (app.sys_sync_stop) break;
-                    task = app.pending_sys_sync;
-                    app.pending_sys_sync = AppContext::SysSyncTask{};
-                    app.sys_sync_pending = false;
-                }
-
-                    if (task.do_autostart) {
-                    AutostartOptions as_opts;
-                    as_opts.task_name = AutostartWin::user_scoped_task_name();
-                    as_opts.cleanup_legacy_task = true;
-                    if (task.force_autostart) {
-                        app.autostart.sync(task.autostart_enabled, task.run_as_admin, as_opts);
-                    } else {
-                        const std::string expected_cmd =
-                            AutostartWin::build_run_command(AutostartWin::current_exe_path(), true);
-                        std::string actual_cmd;
-                        const bool reg_on = AutostartWin::is_registry_run_enabled(as_opts, &actual_cmd);
-                        if (task.autostart_enabled) {
-                            if (task.run_as_admin) {
-                                if (reg_on || !app.autostart.is_task_scheduled(as_opts)) {
-                                    app.autostart.sync(true, true, as_opts);
-                                }
-                            } else if (!reg_on || actual_cmd != expected_cmd) {
-                                app.autostart.sync(true, false, as_opts);
-                            }
-                        } else if (app.autostart.is_any_autostart_configured(as_opts) ||
-                                   app.autostart.is_task_scheduled(AutostartOptions{})) {
-                            app.autostart.sync(false, task.run_as_admin, as_opts);
-                        }
-                    }
-                }
-
-                if (task.do_tsf) {
-                    bool ok = true;
-                    if (task.force_tsf) {
-                        TsfRegistrationResult r = task.use_ime
-                            ? app.tsf_manager.register_tsf_dlls()
-                            : app.tsf_manager.unregister_tsf_dlls();
-                        ok = r.ok;
-                    } else if (task.use_ime && !TsfManager::is_tsf_registered_in_registry()) {
-                        TsfRegistrationResult r = app.tsf_manager.register_tsf_dlls();
-                        ok = r.ok;
-                    }
-                    HWND target_hwnd = app.sys_sync_notify_hwnd.load(std::memory_order_acquire);
-                    if (task.force_tsf && task.use_ime && !ok && target_hwnd) {
-                        PostMessageW(target_hwnd, WM_APP_TSF_REG_FAILED, 0, 0);
-                    }
-                }
-            }
-        });
-    }
+    ensure_sys_sync_worker_locked(app);
 
     app.pending_sys_sync.do_autostart = app.pending_sys_sync.do_autostart || do_autostart;
     app.pending_sys_sync.force_autostart = app.pending_sys_sync.force_autostart || force_autostart;
@@ -381,6 +423,18 @@ void enqueue_sys_sync(
     app.pending_sys_sync.do_tsf = app.pending_sys_sync.do_tsf || do_tsf;
     app.pending_sys_sync.force_tsf = app.pending_sys_sync.force_tsf || force_tsf;
     app.pending_sys_sync.use_ime = app.config.use_ime;
+    app.sys_sync_pending = true;
+    app.sys_sync_cv.notify_one();
+}
+
+void enqueue_config_save_async(AppContext& app) {
+    if (app.config_dir.empty()) return;
+    std::lock_guard<std::mutex> lock(app.sys_sync_mu);
+    if (app.sys_sync_stop) return;
+    ensure_sys_sync_worker_locked(app);
+    app.pending_sys_sync.do_save_config = true;
+    app.pending_sys_sync.save_config_dir = app.config_dir;
+    app.pending_sys_sync.save_config_snapshot = app.config;
     app.sys_sync_pending = true;
     app.sys_sync_cv.notify_one();
 }
@@ -540,6 +594,7 @@ void apply_settings_config_change(
     if (!prev_run_as_admin && app.config.run_as_admin && !AutostartWin::is_running_as_admin()) {
         app.config_save_dirty = false;
         if (app.hwnd) KillTimer(app.hwnd, kTimerSaveConfigId);
+        stop_sys_sync_worker(app);
         WinConfigManager::save_to_dir(app.config_dir, app.config);
 
         HWND uac_owner = app.settings_window.hwnd();
@@ -673,6 +728,14 @@ void register_session_and_power_notifications(HWND hwnd, AppContext& app) {
         if (fn) {
             app.suspend_notify_handle = fn(reinterpret_cast<HANDLE>(hwnd), 0u /*DEVICE_NOTIFY_WINDOW_HANDLE*/);
         }
+        using RegPwrFn = HANDLE(WINAPI*)(HANDLE, LPCGUID, DWORD);
+        auto pwr_fn = reinterpret_cast<RegPwrFn>(
+            reinterpret_cast<void*>(GetProcAddress(user32, "RegisterPowerSettingNotification"))
+        );
+        if (pwr_fn) {
+            app.display_power_notify_handle =
+                pwr_fn(reinterpret_cast<HANDLE>(hwnd), &kGuidConsoleDisplayState, 0u /*DEVICE_NOTIFY_WINDOW_HANDLE*/);
+        }
     }
 }
 
@@ -696,6 +759,16 @@ void unregister_session_and_power_notifications(HWND hwnd, AppContext& app) {
             if (fn) fn(app.suspend_notify_handle);
         }
         app.suspend_notify_handle = nullptr;
+    }
+    if (app.display_power_notify_handle) {
+        if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+            using UnregPwrFn = BOOL(WINAPI*)(HANDLE);
+            auto pwr_fn = reinterpret_cast<UnregPwrFn>(
+                reinterpret_cast<void*>(GetProcAddress(user32, "UnregisterPowerSettingNotification"))
+            );
+            if (pwr_fn) pwr_fn(app.display_power_notify_handle);
+        }
+        app.display_power_notify_handle = nullptr;
     }
 }
 
@@ -725,7 +798,10 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     if (app->taskbar_created_msg != 0 && msg == app->taskbar_created_msg) {
         app->tray.reinstall_tray_icon();
         app->app_tracker.register_shell_hook(hwnd);
-        app->app_tracker.register_win_event_hook(hwnd, WM_APP_WIN_EVENT_FG, WM_APP_UIA_STATE_UPDATED);
+        app->app_tracker.register_win_event_hook(hwnd, WM_APP_WIN_EVENT_FG, WM_APP_UIA_STATE_UPDATED, WM_APP_DESKTOP_SWITCH);
+        if (!app->hook_engine.has_pending_injected_now()) {
+            app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
+        }
         return 0;
     }
 
@@ -743,9 +819,20 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             UINT sz = sizeof(ri);
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
                 ri.header.dwType == RIM_TYPEMOUSE) {
+                app->hook_engine.note_mouse_activity(GetTickCount64());
                 const USHORT bf = ri.data.mouse.usButtonFlags;
                 if ((bf & (RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN)) != 0u) {
                     app->hook_engine.notify_mouse_click();
+                    if (app->app_tracker.has_foreground()) {
+                        const ForegroundInfo& fg = app->app_tracker.current_state().foreground;
+                        if (fg.hwnd && InputSender::is_browser_process_name(fg.exe_name)) {
+                            app->app_tracker.schedule_uia_probe(fg.hwnd, fg.pid, fg.exe_name);
+                            if (fg.is_url_or_password_field && !fg.is_password_field &&
+                                app->app_tracker.refresh_from_os()) {
+                                apply_effective_app_state_to_engine(*app);
+                            }
+                        }
+                    }
                 } else if ((bf & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL)) != 0u) {
                     app->hook_engine.notify_mouse_wheel();
                 }
@@ -764,12 +851,86 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 return 0;
             }
             if (wParam == kTimerSaveConfigId) {
-                flush_pending_config_save(*app);
+                KillTimer(hwnd, kTimerSaveConfigId);
+                if (app->config_save_dirty) {
+                    app->config_save_dirty = false;
+                    enqueue_config_save_async(*app);
+                }
                 return 0;
             }
             if (wParam == kTimerHookHealthId) {
-                if (!app->hook_engine.has_pending_injected_now() && !app->hook_engine.hooks_installed()) {
-                    diag_log(L"hook_health_reinstall");
+                const uint64_t now_ms = GetTickCount64();
+                LASTINPUTINFO lii{};
+                lii.cbSize = sizeof(lii);
+                const uint64_t os_idle_ms = GetLastInputInfo(&lii)
+                    ? static_cast<uint64_t>(static_cast<uint32_t>(GetTickCount()) - lii.dwTime)
+                    : 0u;
+                const bool fg_elevated = app->hook_engine.is_foreground_elevated_uipi();
+                if (app->hook_engine.needs_hook_reinstall(now_ms, os_idle_ms, fg_elevated)) {
+                    diag_log(L"hook_health_reinstall", static_cast<DWORD>(os_idle_ms));
+                    app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
+                }
+                return 0;
+            }
+            if (wParam == kTimerDesktopSwitchId) {
+                KillTimer(hwnd, kTimerDesktopSwitchId);
+                HDESK hdesk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+                if (hdesk) {
+                    CloseDesktop(hdesk);
+                    app->desktop_switch_retries = 0;
+                    if (!app->hook_engine.has_pending_injected_now()) {
+                        diag_log(L"desktop_switch_reinstall");
+                        app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
+                    }
+                    if (app->app_tracker.refresh_from_os()) {
+                        apply_effective_app_state_to_engine(*app);
+                    }
+                } else if (app->desktop_switch_retries < 10) {
+                    ++app->desktop_switch_retries;
+                    SetTimer(hwnd, kTimerDesktopSwitchId, 500, nullptr);
+                }
+                return 0;
+            }
+            if (wParam == kTimerConflictCheckId) {
+                KillTimer(hwnd, kTimerConflictCheckId);
+                if (app->conflict_prompt_shown || app->config.suppress_ime_conflict_prompt) {
+                    return 0;
+                }
+                app->conflict_prompt_shown = true;
+
+                CompetingImeReport report = ImeConflictWin::scan_all();
+                if (!report.has_conflicts()) {
+                    return 0;
+                }
+
+                const LotusLang lang = lotus_lang_from_str(app->config.ui_lang.c_str());
+                const std::wstring body = ImeConflictWin::format_conflict_prompt_message(report, lang);
+                HWND owner = (app->settings_window.hwnd() && IsWindowVisible(app->settings_window.hwnd()))
+                    ? app->settings_window.hwnd()
+                    : nullptr;
+                const int choice = MessageBoxW(
+                    owner,
+                    body.c_str(),
+                    L"Lotus Key",
+                    MB_YESNOCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST
+                );
+                if (choice == IDYES) {
+                    CompetingImeCleanupResult res = ImeConflictWin::cleanup(report);
+                    const std::wstring summary = ImeConflictWin::format_cleanup_summary_message(res, lang);
+                    MessageBoxW(
+                        owner,
+                        summary.c_str(),
+                        L"Lotus Key",
+                        MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST
+                    );
+                    app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
+                } else if (choice == IDCANCEL) {
+                    app->config.suppress_ime_conflict_prompt = true;
+                    schedule_debounced_config_save(*app, 500u);
+                    if (!app->hook_engine.has_pending_injected_now()) {
+                        app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
+                    }
+                } else if (!app->hook_engine.has_pending_injected_now()) {
                     app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
                 }
                 return 0;
@@ -894,8 +1055,19 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             }
             return 0;
 
+        case WM_APP_DESKTOP_SWITCH:
+            app->hook_engine.reset_word_state();
+            clear_cached_uia_states();
+            app->desktop_switch_retries = 0;
+            SetTimer(hwnd, kTimerDesktopSwitchId, 200, nullptr);
+            return 0;
+
         case WM_WTSSESSION_CHANGE:
-            if (wParam == WTS_SESSION_UNLOCK || wParam == WTS_SESSION_LOGON) {
+            if (wParam == WTS_SESSION_LOCK) {
+                app->hook_engine.reset_word_state();
+                clear_cached_uia_states();
+            } else if (wParam == WTS_SESSION_UNLOCK || wParam == WTS_SESSION_LOGON ||
+                       wParam == WTS_CONSOLE_CONNECT || wParam == WTS_REMOTE_CONNECT) {
                 app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
                 app->tray.reinstall_tray_icon();
                 if (app->app_tracker.refresh_from_os()) {
@@ -910,6 +1082,26 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 app->tray.reinstall_tray_icon();
                 if (app->app_tracker.refresh_from_os()) {
                     apply_effective_app_state_to_engine(*app);
+                }
+            } else if (wParam == PBT_POWERSETTINGCHANGE && lParam != 0) {
+                const auto* pbs = reinterpret_cast<const LotusPowerBroadcastSetting*>(lParam);
+                if (pbs->DataLength >= sizeof(DWORD) &&
+                    std::memcmp(&pbs->PowerSetting, &kGuidConsoleDisplayState, sizeof(GUID)) == 0) {
+                    DWORD state = 0;
+                    std::memcpy(&state, pbs->Data, sizeof(DWORD));
+                    if (state == 0u) {
+                        app->display_was_off = true;
+                        app->hook_engine.reset_word_state();
+                        clear_cached_uia_states();
+                    } else if (state == 1u && app->display_was_off) {
+                        app->display_was_off = false;
+                        diag_log(L"display_resume_reinstall");
+                        app->hook_engine.reinstall_hooks(GetModuleHandleW(nullptr));
+                        app->tray.reinstall_tray_icon();
+                        if (app->app_tracker.refresh_from_os()) {
+                            apply_effective_app_state_to_engine(*app);
+                        }
+                    }
                 }
             }
             return TRUE;
@@ -931,8 +1123,11 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         case WM_ENDSESSION:
             if (wParam != FALSE) {
                 app->sys_sync_notify_hwnd.store(nullptr, std::memory_order_release);
-                flush_pending_config_save(*app);
+                KillTimer(hwnd, kTimerGraveQuickMenuId);
+                KillTimer(hwnd, kTimerSaveConfigId);
                 KillTimer(hwnd, kTimerHookHealthId);
+                KillTimer(hwnd, kTimerDesktopSwitchId);
+                KillTimer(hwnd, kTimerConflictCheckId);
                 unregister_session_and_power_notifications(hwnd, *app);
                 UnregisterHotKey(hwnd, kHotKeyConverterId);
                 app->settings_window.destroy();
@@ -946,22 +1141,24 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 app->hook_engine.uninstall_hooks();
                 app->tsf_manager.stop();
                 stop_sys_sync_worker(*app);
+                flush_pending_config_save(*app);
                 app->sound.shutdown();
                 PostQuitMessage(0);
             }
             return 0;
 
         case WM_CLOSE:
-            flush_pending_config_save(*app);
             DestroyWindow(hwnd);
             return 0;
 
         case WM_DESTROY:
             app->sys_sync_notify_hwnd.store(nullptr, std::memory_order_release);
             app->hwnd = nullptr;
-            flush_pending_config_save(*app);
             KillTimer(hwnd, kTimerGraveQuickMenuId);
+            KillTimer(hwnd, kTimerSaveConfigId);
             KillTimer(hwnd, kTimerHookHealthId);
+            KillTimer(hwnd, kTimerDesktopSwitchId);
+            KillTimer(hwnd, kTimerConflictCheckId);
             unregister_session_and_power_notifications(hwnd, *app);
             UnregisterHotKey(hwnd, kHotKeyConverterId);
             app->settings_window.destroy();
@@ -975,6 +1172,7 @@ LRESULT CALLBACK hidden_window_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             app->hook_engine.uninstall_hooks();
             app->tsf_manager.stop();
             stop_sys_sync_worker(*app);
+            flush_pending_config_save(*app);
             app->sound.shutdown();
             PostQuitMessage(0);
             return 0;
@@ -1153,7 +1351,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     }
     apply_window_app_icon(hwnd, hInstance, app.current_dpi, app.host_icon_big, app.host_icon_small);
     register_session_and_power_notifications(hwnd, app);
-    SetTimer(hwnd, kTimerHookHealthId, 30000, nullptr);
+    SetTimer(hwnd, kTimerHookHealthId, 5000, nullptr);
 
     // Global hotkey Ctrl+Shift+F6 for Clipboard Converter
     if (!RegisterHotKey(hwnd, kHotKeyConverterId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F6)) {
@@ -1226,7 +1424,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     app.hook_engine.set_callbacks(std::move(cbs));
 
     app.app_tracker.register_shell_hook(hwnd);
-    app.app_tracker.register_win_event_hook(hwnd, WM_APP_WIN_EVENT_FG, WM_APP_UIA_STATE_UPDATED);
+    app.app_tracker.register_win_event_hook(hwnd, WM_APP_WIN_EVENT_FG, WM_APP_UIA_STATE_UPDATED, WM_APP_DESKTOP_SWITCH);
     if (app.app_tracker.refresh_from_os()) {
         apply_effective_app_state_to_engine(app);
     }
@@ -1282,6 +1480,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
 
     if (!app.start_minimized) {
         PostMessageW(hwnd, WM_APP_SHOW_SETTINGS, 0, 0);
+    }
+
+    if (!app.config.suppress_ime_conflict_prompt) {
+        SetTimer(hwnd, kTimerConflictCheckId, 1500, nullptr);
     }
 
     MSG msg{};

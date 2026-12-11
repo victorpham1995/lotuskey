@@ -30,7 +30,7 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
 }
 
 $VersionFile = Join-Path $RepoRoot "packaging\VERSION"
-$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.5.0" }
+$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.5.1" }
 
 $BuildTemp = Join-Path $RepoRoot "build\_tmp_win_release_$Arch"
 $Generator = if (Get-Command ninja -ErrorAction SilentlyContinue) { "Ninja" } else { "MinGW Makefiles" }

@@ -145,6 +145,12 @@ bool ends_with_single_trailing_codepoint(const std::string& older, const std::st
     return lotus_utf8_codepoint_count(older.c_str() + newer.size()) == 1;
 }
 
+bool is_browser_content_focus_class(const std::string& focus_class) {
+    return focus_class == "Chrome_RenderWidgetHostHWND" ||
+           focus_class == "MozillaContentWindowClass" ||
+           focus_class == "MozillaCompositorWindowClass";
+}
+
 } // namespace
 
 void record_cached_uia_password_state(HWND root_hwnd, bool is_password) {
@@ -167,6 +173,18 @@ bool query_cached_uia_url_bar_state(HWND root_hwnd) {
     if (!root_hwnd) return false;
     return g_uia_url_hwnd.load(std::memory_order_acquire) == root_hwnd &&
            g_uia_url_flag.load(std::memory_order_acquire);
+}
+
+void clear_cached_uia_states() {
+    g_uia_pwd_flag.store(false, std::memory_order_release);
+    g_uia_pwd_hwnd.store(nullptr, std::memory_order_release);
+    g_uia_url_flag.store(false, std::memory_order_release);
+    g_uia_url_hwnd.store(nullptr, std::memory_order_release);
+}
+
+void clear_cached_uia_url_bar_state() {
+    g_uia_url_flag.store(false, std::memory_order_release);
+    g_uia_url_hwnd.store(nullptr, std::memory_order_release);
 }
 
 void Win32ForegroundProvider::sync_external_foreground(const ForegroundInfo& fg) {
@@ -203,10 +221,11 @@ ForegroundInfo Win32ForegroundProvider::query_foreground() {
 
     const uint64_t now = GetTickCount64();
     if (has_cache_ && hwnd == cached_hwnd_) {
-        const uint64_t min_interval = (cached_info_.exe_name == "applicationframehost.exe") ? 250u : 150u;
+        const uint64_t min_interval = 250u;
         if (now >= last_probe_ms_ && (now - last_probe_ms_) < min_interval) {
             const bool uia_pwd = query_cached_uia_password_state(hwnd);
-            const bool uia_url = query_cached_uia_url_bar_state(hwnd);
+            const bool uia_url = !is_browser_content_focus_class(cached_info_.focus_class) &&
+                                 query_cached_uia_url_bar_state(hwnd);
             const bool pwd_now = cached_focus_is_es_pwd_ || uia_pwd;
             cached_info_.is_password_field = pwd_now;
             cached_info_.is_url_or_password_field =
@@ -232,7 +251,8 @@ ForegroundInfo Win32ForegroundProvider::query_foreground() {
                 }
             }
             const bool uia_pwd = query_cached_uia_password_state(hwnd);
-            const bool uia_url = query_cached_uia_url_bar_state(hwnd);
+            const bool uia_url = !is_browser_content_focus_class(cached_info_.focus_class) &&
+                                 query_cached_uia_url_bar_state(hwnd);
             const bool pwd_now = cached_focus_is_es_pwd_ || uia_pwd;
             cached_info_.is_password_field = pwd_now;
             cached_info_.is_url_or_password_field =
@@ -267,7 +287,8 @@ ForegroundInfo Win32ForegroundProvider::query_foreground() {
         resolve_uwp_child_foreground(hwnd, pid, focus_hwnd, info);
     }
     const bool uia_pwd = query_cached_uia_password_state(hwnd);
-    const bool uia_url = query_cached_uia_url_bar_state(hwnd);
+    const bool uia_url = !is_browser_content_focus_class(info.focus_class) &&
+                         query_cached_uia_url_bar_state(hwnd);
     info.is_password_field = es_pwd || uia_pwd;
     info.is_url_or_password_field =
         info.is_password_field || uia_url || InputSender::is_url_bar_focus_class(info.focus_class);
@@ -510,11 +531,11 @@ void HookEngine::apply_foreground_context(const ForegroundInfo& fg, bool reset_b
         foreground_excluded_ = true;
     }
 
-    const bool is_content_focus =
-        (foreground_.focus_class == "Chrome_RenderWidgetHostHWND") ||
-        (foreground_.focus_class == "MozillaContentWindowClass") ||
-        (foreground_.focus_class == "MozillaCompositorWindowClass");
-    const bool uia_url_bar = foreground_.hwnd && query_cached_uia_url_bar_state(foreground_.hwnd);
+    const bool is_content_focus = is_browser_content_focus_class(foreground_.focus_class);
+    if (is_content_focus && foreground_.hwnd && query_cached_uia_url_bar_state(foreground_.hwnd)) {
+        clear_cached_uia_url_bar_state();
+    }
+    const bool uia_url_bar = !is_content_focus && foreground_.hwnd && query_cached_uia_url_bar_state(foreground_.hwnd);
     bool is_browser_focus = sc_browser_fix ||
                             InputSender::is_browser_window_class(foreground_.focus_class) ||
                             (!is_content_focus &&
@@ -523,6 +544,7 @@ void HookEngine::apply_foreground_context(const ForegroundInfo& fg, bool reset_b
 
     const bool password_bypass = foreground_.is_password_field;
     const bool url_bar_bypass = cfg_.auto_disable_url_bar &&
+                                !is_content_focus &&
                                 (foreground_.is_url_or_password_field ||
                                  uia_url_bar ||
                                  InputSender::is_url_bar_focus_class(foreground_.focus_class));
@@ -585,6 +607,14 @@ void HookEngine::notify_mouse_click() {
     }
     reset_word_state();
     cancel_grave_pending();
+    clear_cached_uia_url_bar_state();
+    if (has_foreground_ && !foreground_.is_password_field && foreground_.is_url_or_password_field) {
+        foreground_.is_url_or_password_field = InputSender::is_url_bar_focus_class(foreground_.focus_class);
+        apply_foreground_context(foreground_, false);
+        if (fg_provider_ == &default_fg_provider_) {
+            default_fg_provider_.sync_external_foreground(foreground_);
+        }
+    }
 }
 
 void HookEngine::notify_mouse_wheel() {
@@ -1612,6 +1642,7 @@ bool HookEngine::install_hooks(HINSTANCE hinst) {
         return false;
     }
 
+    hook_installed_at_ms_ = GetTickCount64();
     return true;
 }
 
@@ -1628,8 +1659,81 @@ void HookEngine::uninstall_hooks() {
     }
 }
 
+void HookEngine::note_hook_event_seen(uint64_t now_ms) {
+    last_hook_event_ms_ = (now_ms != 0) ? now_ms : GetTickCount64();
+}
+
+void HookEngine::note_mouse_activity(uint64_t now_ms) {
+    last_mouse_activity_ms_ = (now_ms != 0) ? now_ms : GetTickCount64();
+}
+
+bool HookEngine::is_foreground_elevated_uipi() const {
+    DWORD pid = has_foreground_ ? foreground_.pid : 0u;
+    if (pid == 0u) {
+        HWND fg = GetForegroundWindow();
+        if (fg && IsWindow(fg)) {
+            GetWindowThreadProcessId(fg, &pid);
+        }
+    }
+    return is_pid_elevated_uipi(pid, last_uipi_pid_, last_uipi_elevated_);
+}
+
+bool HookEngine::is_hook_silently_evicted(uint64_t now_ms, uint64_t os_idle_ms, bool fg_elevated) const {
+    const uint64_t ts = (now_ms != 0) ? now_ms : GetTickCount64();
+    if (fg_elevated || foreground_excluded_ || has_pending_injected(ts)) {
+        return false;
+    }
+    if (last_hook_reinstall_ms_ != 0 && ts >= last_hook_reinstall_ms_ &&
+        (ts - last_hook_reinstall_ms_) < kHookReinstallCooldownMs) {
+        return false;
+    }
+    if (os_idle_ms >= kOsRecentInputWindowMs) {
+        return false;
+    }
+    const bool mouse_was_recent =
+        (last_mouse_activity_ms_ != 0 && ts >= last_mouse_activity_ms_ &&
+         (ts - last_mouse_activity_ms_) < kHookSilentAfterOsInputMs);
+    const bool hook_was_recent =
+        (last_hook_event_ms_ != 0 && ts >= last_hook_event_ms_ &&
+         (ts - last_hook_event_ms_) < kHookSilentAfterOsInputMs);
+    return !mouse_was_recent && !hook_was_recent;
+}
+
+bool HookEngine::should_periodic_idle_refresh(uint64_t now_ms, uint64_t os_idle_ms) const {
+    const uint64_t ts = (now_ms != 0) ? now_ms : GetTickCount64();
+    if (os_idle_ms < kPeriodicIdleMinUserIdleMs || is_composing() || has_pending_injected(ts)) {
+        return false;
+    }
+    if (lctrl_down_ || rctrl_down_ || lshift_down_ || rshift_down_ ||
+        lalt_down_ || ralt_down_ || lwin_down_ || rwin_down_) {
+        return false;
+    }
+    const uint64_t ref_ms = (last_hook_reinstall_ms_ != 0) ? last_hook_reinstall_ms_ : hook_installed_at_ms_;
+    return ref_ms != 0 && ts >= ref_ms && (ts - ref_ms) >= kPeriodicIdleRefreshIntervalMs;
+}
+
+bool HookEngine::needs_hook_reinstall(uint64_t now_ms, uint64_t os_idle_ms, bool fg_elevated) const {
+    const uint64_t ts = (now_ms != 0) ? now_ms : GetTickCount64();
+    if (has_pending_injected(ts)) {
+        return false;
+    }
+    if (last_hook_reinstall_ms_ != 0 && ts >= last_hook_reinstall_ms_ &&
+        (ts - last_hook_reinstall_ms_) < kHookReinstallCooldownMs) {
+        return false;
+    }
+    if (!kbd_hook_) {
+        return true;
+    }
+    return is_hook_silently_evicted(ts, os_idle_ms, fg_elevated) ||
+           should_periodic_idle_refresh(ts, os_idle_ms);
+}
+
 bool HookEngine::reinstall_hooks(HINSTANCE hinst) {
     uninstall_hooks();
+    last_hook_reinstall_ms_ = GetTickCount64();
+    last_uipi_pid_ = 0;
+    last_uipi_elevated_ = false;
+    clear_cached_uia_states();
     auto key_down_now = [](int vk) -> bool {
         return (GetAsyncKeyState(vk) & 0x8000) != 0;
     };
@@ -1671,7 +1775,7 @@ LRESULT CALLBACK HookEngine::low_level_keyboard_proc(int nCode, WPARAM wParam, L
     HookEngine* self = s_active_instance_;
     // Use 64-bit GetTickCount64() consistently everywhere to avoid 32-bit kb->time wrap mismatch
     const uint64_t ts = GetTickCount64();
-    self->last_hook_event_ms_ = ts;
+    self->note_hook_event_seen(ts);
     const bool is_key_up = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
     if (!self->has_pending_injected(ts)) {
         self->sync_win32_modifiers_if_released(kb->vkCode, is_key_up);

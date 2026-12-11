@@ -64,6 +64,7 @@ struct WinConfig {
     bool ime_uwp = false;
     bool sound_enabled = true;
     bool run_as_admin = false;
+    bool suppress_ime_conflict_prompt = false;
 
     std::vector<std::string> excluded_apps;
     std::map<std::string, AppSpecialCase> special_cases;

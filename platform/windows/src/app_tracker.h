@@ -92,8 +92,8 @@ public:
     bool is_shell_hook_registered() const { return registered_hwnd_ != nullptr; }
     UINT shell_hook_message() const { return shell_hook_msg_; }
 
-    /// Registers/unregisters SetWinEventHook(EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_FOCUS) alongside SHELLHOOK.
-    bool register_win_event_hook(HWND hwnd, UINT notify_msg, UINT uia_notify_msg = 0);
+    /// Registers/unregisters SetWinEventHook(EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_FOCUS / EVENT_SYSTEM_DESKTOPSWITCH) alongside SHELLHOOK.
+    bool register_win_event_hook(HWND hwnd, UINT notify_msg, UINT uia_notify_msg = 0, UINT desktop_switch_notify_msg = 0);
     void unregister_win_event_hook();
     bool is_win_event_hook_registered() const { return win_event_hook_ != nullptr; }
     static constexpr UINT_PTR kFocusCoalesceTimerId = 1099;
@@ -182,9 +182,11 @@ private:
 
     HWINEVENTHOOK win_event_hook_ = nullptr;
     HWINEVENTHOOK win_event_focus_hook_ = nullptr;
+    HWINEVENTHOOK win_event_desktop_hook_ = nullptr;
     HWND win_event_hwnd_ = nullptr;
     UINT win_event_notify_msg_ = 0;
     UINT uia_notify_msg_ = 0;
+    UINT desktop_switch_notify_msg_ = 0;
     HWND pending_focus_fg_ = nullptr;
     bool has_pending_focus_ = false;
 

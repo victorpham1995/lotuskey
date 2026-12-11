@@ -15,16 +15,14 @@ Bộ gõ tiếng Việt nhẹ, nhanh và dễ dùng cho **Windows 10/11** (`x64`
 
 ---
 
-## Có gì mới ở bản 2.5.0
+## Có gì mới ở bản 2.5.1
 
-- **Gõ tắt linh hoạt hơn với phím kích hoạt tùy chọn:**
-  - Chọn **Tự động** (gõ `Space` hoặc dấu câu là tự bung như trước) hoặc **Phím tắt** (ví dụ gõ `vn` rồi bấm `Tab` để đổi thành `Việt Nam`, tránh bị bung nhầm khi gõ `Space`).
-  - Trong mục **Gõ tắt**, chỉ cần bấm trực tiếp vào ô **Phím kích hoạt** rồi nhấn bất kỳ phím đơn (`Tab`, `F2`, `Enter`...) hoặc tổ hợp phím nào bạn thích (`Ctrl + Space`, `Alt + E`...). Có sẵn các nút **Gợi ý nhanh**, tự chặn các phím dễ gây vướng lúc gõ và giữ nguyên phím bình thường nếu từ phía trước không phải từ gõ tắt.
-- **Gõ tiếng Việt tự nhiên hơn, hạn chế sai dấu và mất chữ:**
-  - Sửa lỗi mất chữ hoặc ghép dấu sai khi gõ tên riêng, từ tiếng Anh hay gõ lặp phím (ví dụ `anhana`, `banana`, `canada`, `beene`, `queene` không còn bị nuốt chữ).
-  - Bỏ dấu Telex thoải mái hơn cho nhiều kiểu gõ nhanh như `dodo -> đô`, `thuowr -> thuở`, `thuwongw -> thương`, `cusuw -> cứu`, `nguyexne -> nguyễn`, `ddw -> đư`.
-- **Giao diện gọn gàng và ổn định hơn trên Windows & Linux:**
-  - Màn hình Cài đặt hiển thị sắc nét trên nhiều mức phóng to màn hình, hỗ trợ đầy đủ giao diện Sáng / Tối và đồng bộ trải nghiệm giữa Windows với Linux.
+- **Chạy ổn định dài lâu trên Windows, không cần tự restart:**
+  - Tự phát hiện và hồi phục bộ gõ sau khi mở khóa màn hình, bật hộp thoại UAC, chuyển desktop hoặc máy vừa tắt/mở màn hình (Modern Standby); không đụng các công cụ chống gian lận game hay cửa sổ Admin.
+  - Sửa lỗi thỉnh thoảng bị kẹt tắt tiếng Việt khi bấm từ thanh địa chỉ trình duyệt quay lại khung gõ trang web; đẩy việc lưu cấu hình xuống nền để gõ mượt hơn.
+- **Tự phát hiện bộ gõ khác gây xung đột:**
+  - Nếu máy đang chạy hoặc tự khởi động **EVKey, UniKey, OpenKey, GoTiengViet, VietKey**, Lotus Key sẽ hỏi bạn trước khi tắt và gỡ tự khởi động thay vì tự ý xóa.
+- **Kế thừa từ bản 2.5.0:** Gõ tắt chọn **Tự động** hoặc bấm trực tiếp để gán **Phím tắt** bất kỳ (`Tab`, `Ctrl + Space`, `Alt + E`...), bỏ dấu Telex tự nhiên hơn và giao diện Sáng / Tối sắc nét hơn.
 
 ---
 
@@ -41,9 +39,10 @@ Bộ gõ tiếng Việt nhẹ, nhanh và dễ dùng cho **Windows 10/11** (`x64`
 
 ### Windows (Windows 10 / 11)
 - **Microsoft Store (Khuyên dùng — `x64` & `ARM64`, đã ký số và tự cập nhật):** [Tải Lotus Key trên Microsoft Store](https://apps.microsoft.com/detail/9NX0XZC6FHPP)
-- Hoặc tải bản di động (không cần cài đặt) tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest):
-  - **`LotusKey-2.5.0-win64-portable.zip`** — Bản di động Windows x64, giải nén và mở `LotusKey.exe`.
-  - **`LotusKey-2.5.0-win-arm64-portable.zip`** — Bản gốc ARM64 cho Windows Snapdragon / ARM64.
+- Hoặc tải bộ cài / bản di động tại [GitHub Releases](https://github.com/victorpham1995/lotuskey/releases/latest):
+  - **`LotusKey-2.5.1-win64-setup.exe`** — Bộ cài đặt đầy đủ cho Windows x64 (có tùy chọn khởi động cùng Windows).
+  - **`LotusKey-2.5.1-win64-portable.zip`** — Bản di động Windows x64, giải nén và mở `LotusKey.exe`.
+  - **`LotusKey-2.5.1-win-arm64-portable.zip`** — Bản gốc ARM64 cho Windows Snapdragon / ARM64.
 
 ### Linux
 - **Ubuntu / Linux Mint / Pop!_OS (PPA chính thức — `22.04`, `24.04`, `26.04`, `amd64` & `arm64`):**

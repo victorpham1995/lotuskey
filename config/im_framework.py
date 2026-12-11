@@ -219,7 +219,7 @@ def _read_package_version() -> str:
             return ver
     except OSError:
         pass
-    return "2.5.0"
+    return "2.5.1"
 
 
 def generate_ibus_component_xml(engine_exec: str, setup_exec: str) -> str:

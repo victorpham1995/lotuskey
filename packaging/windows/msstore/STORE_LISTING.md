@@ -25,7 +25,7 @@ Bộ tài liệu này giúp bạn điền đầy đủ thông tin trên **Micros
      -IdentityName "<Package/Identity/Name từ Partner Center>" `
      -Publisher "<Package/Identity/Publisher từ Partner Center>"
    ```
-   File xuất ra tại `dist\LotusKey-2.5.0-x64.msix` (Microsoft sẽ **tự ký số miễn phí** file này khi bạn upload).
+   File xuất ra tại `dist\LotusKey-2.5.1-x64.msix` (Microsoft sẽ **tự ký số miễn phí** file này khi bạn upload).
 6. **Điền thông tin bên dưới -> Chụp 3–4 ảnh màn hình -> Submit for certification.**
 
 ---
@@ -68,11 +68,11 @@ Bộ tài liệu này giúp bạn điền đầy đủ thông tin trên **Micros
   • Giao diện gọn gàng, thích ứng Windows 11: Tự đổi chế độ Sáng / Tối theo hệ thống, hiển thị sắc nét trên màn hình độ phân giải cao, đi kèm biểu tượng Cờ Việt Nam trên khay hệ thống và Menu nhanh 1 chạm.
   • Riêng tư tuyệt đối: Xử lý 100% trên máy, không kết nối mạng, không thu thập dữ liệu.
   ```
-- **What's new in this version (2.5.0):**
+- **What's new in this version (2.5.1):**
   ```text
-  • Gõ tắt linh hoạt hơn: chọn chế độ Tự động hoặc Phím tắt và bấm trực tiếp để gán phím đơn hoặc tổ hợp phím kích hoạt (vd: Tab, Ctrl + Space, Alt + E).
-  • Cải thiện bộ gõ tiếng Việt: hạn chế mất chữ và sai dấu khi gõ tên riêng, từ tiếng Anh hoặc gõ lặp phím; bổ sung nhiều tổ hợp Telex tự do.
-  • Tinh chỉnh giao diện Sáng / Tối sắc nét và ổn định hơn trên Windows 10/11.
+  • Ổn định lâu dài trên Windows 10/11: tự hồi phục bộ gõ sau khi mở khóa máy, bật hộp thoại UAC hoặc tắt mở màn hình mà không cần khởi động lại.
+  • Chống xung đột bộ gõ khác: tự nhận diện nếu máy đang bật hoặc tự khởi động EVKey, UniKey, OpenKey... và hỏi bạn có muốn dọn sạch trước hay không.
+  • Khắc phục tình trạng trình duyệt bị kẹt tắt tiếng Việt sau khi bấm ra khỏi thanh địa chỉ.
   ```
 - **Product features (mỗi dòng 1 ý):**
   1. `Hỗ trợ Telex, VNI và Telex + VNI kết hợp`
@@ -109,11 +109,11 @@ Bộ tài liệu này giúp bạn điền đầy đủ thông tin trên **Micros
   • Modern Native UI: Adaptive Light and Dark themes, crisp high-DPI rendering, Vietnam Flag tray indicator, and a one-keystroke Quick Menu.
   • 100% Private & Offline: All keystroke processing happens strictly in local RAM with zero telemetry or network connections.
   ```
-- **What's new in this version (2.5.0):**
+- **What's new in this version (2.5.1):**
   ```text
-  • Customizable shorthand trigger mode: switch between Automatic expansion and a custom click-to-record trigger key or combination (e.g. Tab, Ctrl + Space, Alt + E).
-  • Improved Vietnamese typing accuracy for mixed English words, repeated keys, and free-order Telex combinations.
-  • Polished Light/Dark high-DPI settings interface and Windows 10/11 stability improvements.
+  • Improved Windows 10/11 long-session stability: automatically recovers keyboard input handling after lock screen, UAC prompts, or Modern Standby wake without needing a manual restart.
+  • Competing IME conflict assistant: detects other running or autostart Vietnamese IMEs (EVKey, UniKey, OpenKey, etc.) and asks before stopping or removing them.
+  • Fixed a browser cache issue that could keep Vietnamese typing disabled after leaving the address bar.
   ```
 - **Product features:**
   1. `Telex, VNI, and Hybrid Telex + VNI Vietnamese input`

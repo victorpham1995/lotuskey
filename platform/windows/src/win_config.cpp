@@ -669,6 +669,10 @@ bool WinConfigManager::apply_kv(const std::string& raw_key, const std::string& r
         cfg.run_as_admin = parse_bool_str(val, cfg.run_as_admin);
         return true;
     }
+    if (key == "suppress_ime_conflict_prompt") {
+        cfg.suppress_ime_conflict_prompt = parse_bool_str(val, cfg.suppress_ime_conflict_prompt);
+        return true;
+    }
     if (key == "excluded_apps") {
         cfg.excluded_apps.clear();
         for (const std::string& item : split_delim(val, ',')) {
@@ -923,6 +927,7 @@ bool WinConfigManager::save_to_dir(const std::string& dir_utf8, const WinConfig&
     oss << "IME_UWP=\"" << (cfg.ime_uwp ? "true" : "false") << "\"\n";
     oss << "SOUND_ENABLED=\"" << (cfg.sound_enabled ? "true" : "false") << "\"\n";
     oss << "RUN_AS_ADMIN=\"" << (cfg.run_as_admin ? "true" : "false") << "\"\n";
+    oss << "SUPPRESS_IME_CONFLICT_PROMPT=\"" << (cfg.suppress_ime_conflict_prompt ? "true" : "false") << "\"\n";
     oss << "EXCLUDED_APPS=\"" << sanitize_conf_value(excluded_ss.str()) << "\"\n";
     oss << "SPECIAL_CASES=\"" << sanitize_conf_value(special_ss.str()) << "\"\n";
     oss << "PER_APP_STATES=\"" << sanitize_conf_value(per_app_ss.str()) << "\"\n";

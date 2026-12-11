@@ -60,6 +60,11 @@
   </keywords>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="2.5.1" date="2026-12-12">
+      <description>
+        <p>Windows long-run stability hardening (automatic hook recovery after UAC/lock/Modern Standby, non-blocking config saves, browser URL-bar cache fix) and interactive competing Vietnamese IME conflict detection/cleanup.</p>
+      </description>
+    </release>
     <release version="2.5.0" date="2026-12-07">
       <description>
         <p>Added customizable shortcut trigger key (Auto or click-to-record single/combo hotkey across Windows and Linux), improved Vietnamese Telex free-order typing and non-adjacent undo without character loss, and refined Light/Dark high-DPI UI.</p>

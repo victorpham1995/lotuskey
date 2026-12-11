@@ -63,6 +63,8 @@ void record_cached_uia_password_state(HWND root_hwnd, bool is_password);
 bool query_cached_uia_password_state(HWND root_hwnd);
 void record_cached_uia_url_bar_state(HWND root_hwnd, bool is_url_bar);
 bool query_cached_uia_url_bar_state(HWND root_hwnd);
+void clear_cached_uia_states();
+void clear_cached_uia_url_bar_state();
 
 struct KeyEvent {
     uint32_t vk_code = 0;
@@ -116,6 +118,11 @@ public:
     static constexpr uint64_t kGraveDebounceMs = 220;
     static constexpr uint64_t kInjectedWatchdogMs = 250;
     static constexpr uint64_t kInjectedMaxSpanMs = 400;
+    static constexpr uint64_t kHookSilentAfterOsInputMs = 2500;
+    static constexpr uint64_t kOsRecentInputWindowMs = 2000;
+    static constexpr uint64_t kPeriodicIdleRefreshIntervalMs = 600000;
+    static constexpr uint64_t kPeriodicIdleMinUserIdleMs = 3000;
+    static constexpr uint64_t kHookReinstallCooldownMs = 3000;
 
     HookEngine(
         IInputTransport* transport = nullptr,
@@ -169,6 +176,12 @@ public:
     void uninstall_hooks();
     bool reinstall_hooks(HINSTANCE hinst = nullptr);
     bool hooks_installed() const { return kbd_hook_ != nullptr; }
+    void note_mouse_activity(uint64_t now_ms = 0);
+    void note_hook_event_seen(uint64_t now_ms = 0);
+    bool is_foreground_elevated_uipi() const;
+    bool is_hook_silently_evicted(uint64_t now_ms, uint64_t os_idle_ms, bool fg_elevated = false) const;
+    bool should_periodic_idle_refresh(uint64_t now_ms, uint64_t os_idle_ms) const;
+    bool needs_hook_reinstall(uint64_t now_ms, uint64_t os_idle_ms, bool fg_elevated = false) const;
 
     /// Deterministic pure key-event processor (unit-testable without real OS hooks).
     KeyProcessResult process_key_event(const KeyEvent& ev);
@@ -253,8 +266,8 @@ private:
     bool foreground_browser_fix_ = false;
     bool effective_enabled_ = true;
     int effective_input_method_ = LOTUS_IM_TELEX;
-    DWORD last_uipi_pid_ = 0;
-    bool last_uipi_elevated_ = false;
+    mutable DWORD last_uipi_pid_ = 0;
+    mutable bool last_uipi_elevated_ = false;
 
     HHOOK kbd_hook_ = nullptr;
 
@@ -289,6 +302,9 @@ private:
     uint64_t last_inject_time_ms_ = 0;
     uint64_t last_hook_event_ms_ = 0;
     uint64_t last_fg_refresh_ms_ = 0;
+    uint64_t last_mouse_activity_ms_ = 0;
+    uint64_t hook_installed_at_ms_ = 0;
+    uint64_t last_hook_reinstall_ms_ = 0;
 };
 
 } // namespace lotus::win

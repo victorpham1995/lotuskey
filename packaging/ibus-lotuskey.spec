@@ -3,7 +3,7 @@
 %{!?srcroot: %global srcroot %{_sourcedir}/lotuskey}
 
 Name:           ibus-lotuskey
-Version:        2.5.0
+Version:        2.5.1
 Release:        1%{?dist}
 Summary:        Vietnamese Input Method Engine for Linux (IBus / Fcitx5 / UInput)
 
@@ -74,6 +74,9 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || :
 /usr/share/metainfo/org.freedesktop.IBus.LotusKey.metainfo.xml
 
 %changelog
+* Sat Dec 12 2026 Victor Pham - 2.5.1-1
+- Sync v2.5.1 release version across platforms (Windows stability & IME conflict cleanup)
+
 * Sun Dec 07 2026 Victor Pham - 2.5.0-1
 - Add customizable shortcut trigger mode (Auto or single/combo hotkey across IBus/UInput/GTK)
 - Improve Telex free-order typing, repeated-key handling, and non-adjacent undo

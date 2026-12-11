@@ -7,6 +7,7 @@
 #include "app_tracker.h"
 #include "autostart_win.h"
 #include "hook_engine.h"
+#include "ime_conflict_win.h"
 #include "input_sender.h"
 #include "win_config.h"
 #include "win_sound.h"
@@ -641,6 +642,129 @@ void test_qrst_autostart_xml_and_scope() {
                 xml.find("CORP\\user&amp;&lt;1&gt;") != std::string::npos);
 }
 
+void test_ime_conflict_and_transient_filter() {
+    std::printf("\n--- Test 9: Competing IME Detection/Cleanup & Transient Installer Filter ---\n");
+
+    // 1. Transient filter skips .tmp and common installers/setup tools
+    expect_true("*.tmp installer filtered as transient",
+                AppTracker::is_transient_system_process("garena_deltaforce_v1.0.4.tmp"));
+    expect_true("msiexec.exe filtered as transient",
+                AppTracker::is_transient_system_process("msiexec.exe"));
+    expect_true("vc_redist.x64.exe filtered as transient",
+                AppTracker::is_transient_system_process("vc_redist.x64.exe"));
+    expect_true("chromesetup.exe filtered as transient",
+                AppTracker::is_transient_system_process("chromesetup.exe"));
+    expect_true("chrome.exe NOT treated as transient",
+                !AppTracker::is_transient_system_process("chrome.exe"));
+
+    // 2. Executable & Startup label matching (never matches LotusKey)
+    expect_true("match EVKey64.exe -> EVKey",
+                ImeConflictWin::match_competing_ime_exe("EVKey64.exe") == "EVKey");
+    expect_true("match full quoted UniKeyNT.exe -> UniKey",
+                ImeConflictWin::match_competing_ime_exe("\"C:\\Tools\\UniKeyNT.exe\" -silent") == "UniKey");
+    expect_true("match OpenKey64.exe -> OpenKey",
+                ImeConflictWin::match_competing_ime_exe("OpenKey64.exe") == "OpenKey");
+    expect_true("match GoTiengViet.exe -> GoTiengViet",
+                ImeConflictWin::match_competing_ime_exe("GoTiengViet.exe") == "GoTiengViet");
+    expect_true("match VietKey -> VietKey",
+                ImeConflictWin::match_competing_ime_startup_label("VietKey 2007.lnk") == "VietKey");
+    expect_true("LotusKey.exe never flagged",
+                ImeConflictWin::match_competing_ime_exe("LotusKey.exe").empty() &&
+                ImeConflictWin::match_competing_ime_startup_label("LotusKey.lnk").empty());
+    expect_true("notepad.exe never flagged",
+                ImeConflictWin::match_competing_ime_exe("notepad.exe").empty());
+
+    // 3. Isolated Startup folder + HKCU Run scan & selective cleanup
+    char tmp_base[MAX_PATH]{};
+    DWORD n = GetTempPathA(MAX_PATH, tmp_base);
+    expect_true("GetTempPathA succeeded", n > 0 && n < MAX_PATH);
+    std::string test_startup = WinConfigManager::join_path(
+        std::string(tmp_base), "lotuskey_test_conflict_startup"
+    );
+    RemoveDirectoryA(test_startup.c_str());
+    CreateDirectoryA(test_startup.c_str(), nullptr);
+
+    auto write_dummy = [](const std::string& p) {
+        FILE* fp = std::fopen(p.c_str(), "wb");
+        if (fp) {
+            std::fputs("dummy", fp);
+            std::fclose(fp);
+        }
+    };
+    const std::string evkey_lnk = WinConfigManager::join_path(test_startup, "EVKey64.lnk");
+    const std::string safe_lnk = WinConfigManager::join_path(test_startup, "Notes.lnk");
+    write_dummy(evkey_lnk);
+    write_dummy(safe_lnk);
+
+    const char* kTestRunSubkey = "Software\\LotusKey_UnitTest_ConflictRun";
+    AutostartWin::delete_hkcu_test_key(kTestRunSubkey);
+    AutostartOptions uni_opt;
+    uni_opt.reg_subkey = kTestRunSubkey;
+    uni_opt.reg_value_name = "UniKeyNT";
+    expect_true("Seed UniKeyNT in test HKCU key",
+                AutostartWin::write_registry_run("\"C:\\UniKey\\UniKeyNT.exe\"", uni_opt));
+
+    AutostartOptions lotus_opt;
+    lotus_opt.reg_subkey = kTestRunSubkey;
+    lotus_opt.reg_value_name = "LotusKey";
+    expect_true("Seed LotusKey in test HKCU key",
+                AutostartWin::write_registry_run("\"C:\\LotusKey\\LotusKey.exe\" --minimized", lotus_opt));
+
+    std::vector<CompetingImeStartup> dir_hits = ImeConflictWin::scan_startup_dir(test_startup);
+    expect_true("Startup scan finds exactly EVKey64.lnk",
+                dir_hits.size() == 1 && dir_hits[0].ime_name == "EVKey" && dir_hits[0].label == "EVKey64.lnk");
+
+    std::vector<CompetingImeStartup> reg_hits = ImeConflictWin::scan_hkcu_run(kTestRunSubkey);
+    expect_true("HKCU Run scan finds only UniKeyNT (ignores LotusKey)",
+                reg_hits.size() == 1 && reg_hits[0].ime_name == "UniKey" && reg_hits[0].label == "UniKeyNT");
+
+    CompetingImeReport report;
+    report.startup_entries = dir_hits;
+    report.startup_entries.insert(report.startup_entries.end(), reg_hits.begin(), reg_hits.end());
+    expect_true("Report has conflicts", report.has_conflicts());
+
+    std::wstring prompt_vi = ImeConflictWin::format_conflict_prompt_message(report, LOTUS_LANG_VI);
+    std::wstring prompt_en = ImeConflictWin::format_conflict_prompt_message(report, LOTUS_LANG_EN);
+    expect_true("Conflict prompts formatted for VI and EN",
+                prompt_vi.find(L"EVKey") != std::wstring::npos &&
+                prompt_vi.find(L"UniKey") != std::wstring::npos &&
+                prompt_en.find(L"EVKey") != std::wstring::npos);
+
+    CompetingImeCleanupResult cres = ImeConflictWin::cleanup(report, false, true);
+    expect_true("Cleanup removed 1 startup file and 1 registry entry with 0 failures",
+                cres.removed_startup_files == 1 &&
+                cres.removed_registry_entries == 1 &&
+                cres.failed_startup_items == 0);
+    expect_true("EVKey64.lnk deleted while Notes.lnk preserved",
+                GetFileAttributesA(evkey_lnk.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesA(safe_lnk.c_str()) != INVALID_FILE_ATTRIBUTES);
+    expect_true("UniKeyNT reg value deleted while LotusKey preserved",
+                !AutostartWin::is_registry_run_enabled(uni_opt) &&
+                AutostartWin::is_registry_run_enabled(lotus_opt));
+
+    std::wstring sum_vi = ImeConflictWin::format_cleanup_summary_message(cres, LOTUS_LANG_VI);
+    std::wstring sum_en = ImeConflictWin::format_cleanup_summary_message(cres, LOTUS_LANG_EN);
+    expect_true("Cleanup summaries formatted cleanly", !sum_vi.empty() && !sum_en.empty());
+
+    DeleteFileA(safe_lnk.c_str());
+    RemoveDirectoryA(test_startup.c_str());
+    AutostartWin::delete_hkcu_test_key(kTestRunSubkey);
+
+    // 4. SUPPRESS_IME_CONFLICT_PROMPT config round-trip
+    std::string test_cfg_dir = WinConfigManager::join_path(
+        std::string(tmp_base), "lotuskey_test_conflict_cfg"
+    );
+    WinConfig cfg = WinConfigManager::default_config();
+    cfg.suppress_ime_conflict_prompt = true;
+    expect_true("Save config with suppress_ime_conflict_prompt=true",
+                WinConfigManager::save_to_dir(test_cfg_dir, cfg));
+    WinConfig loaded = WinConfigManager::default_config();
+    expect_true("Load config back", WinConfigManager::load_from_dir(test_cfg_dir, loaded));
+    expect_true("suppress_ime_conflict_prompt persisted", loaded.suppress_ime_conflict_prompt);
+    DeleteFileA(WinConfigManager::join_path(test_cfg_dir, "lotuskey.conf").c_str());
+    RemoveDirectoryA(test_cfg_dir.c_str());
+}
+
 } // namespace
 
 int main() {
@@ -655,6 +779,7 @@ int main() {
     test_sound_synthesis_and_guards();
     test_browser_fix_decoupling_transient_and_atomic_config();
     test_qrst_autostart_xml_and_scope();
+    test_ime_conflict_and_transient_filter();
 
     std::printf("\n=== Summary: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail > 0 ? 1 : 0;
